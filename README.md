@@ -1,66 +1,86 @@
 # local-ai-monitor
 
-See and control what AI agents do through MCP servers and LLM APIs. `local-ai-monitor` (command: `monitor`) sits between an MCP client (Claude Desktop, Claude Code, Cursor…) and each MCP server, and optionally between an agent and its LLM provider. It records every request, blocks what your policy forbids before it reaches the server or provider, and ties the LLM calls and tool calls of one agent task into a request path.
+**See and control what your AI agents do: every tool call and every LLM request, on your own machine.**
 
-> Status: milestone **M7**: stdio wrapper, MCP HTTP proxy, LLM proxy (Anthropic, OpenAI), request-path correlation, `install`/`uninstall`, policy engine with `allow` / `deny` / `ask`, local event store with retention, optional content capture with redaction, OTLP export, web UI, `monitor tail`, public extension API (`pkg/ext`), Claude Code hook for every tool call.
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](LICENSE)
+[![Go](https://img.shields.io/badge/go-1.27%2B-00ADD8.svg)](go.mod)
+
+`local-ai-monitor` sits between your AI tools (Claude Code, Claude Desktop, Cursor, your own agents) and the MCP servers and LLM APIs they call. It records every request, blocks what your policy forbids before it runs, can hold a risky call until you approve it, and shows one agent task as one request path, from the prompt through each model call to each tool it ran.
+
+It is a single Go binary with a local web UI. No account, no cloud, no telemetry: nothing leaves your machine except the requests your tools were already sending (and, only if you turn it on, an export to your own OpenTelemetry collector).
+
+> **Status: early development.** It works day to day, but there are no releases yet, and commands, settings and the extension API may still change.
+
+## Features
+
+- **Every tool call, in one place:** MCP servers over stdio and Streamable HTTP, and with the Claude Code hook also Claude Code's built-in tools (Bash, Write, Edit…), claude.ai connectors and plugins.
+- **Policy in YAML:** `allow`, `deny` or `ask` by server, tool, arguments (`path_under`, `regex`, …), LLM provider or model. Dry-run mode to see what would be blocked. Changes apply within a second; an invalid policy blocks everything (fail-closed).
+- **Approve risky calls:** `ask` rules hold a call until you click Allow or Deny in the web UI, with a desktop notification.
+- **LLM proxy** for the Anthropic and OpenAI APIs (and OpenAI-compatible ones such as Ollama or vLLM): model, tokens and the tools each response asked for, streamed through without delay.
+- **Request paths:** LLM calls and the tool calls they caused, linked into one trace per agent task, with a waterfall view.
+- **Private by default:** only metadata is stored. Content capture is opt-in, and then always redacted: API keys, passwords, e-mail addresses, card numbers, IBANs, and special categories of personal data (health, religion, …) through language packs you can extend.
+- **Local web UI:** live feed, request paths, tools inventory, policy hit counts, a built-in guide, light and dark theme. `monitor tail` for the terminal.
+- **OpenTelemetry export** (OTLP/HTTP, GenAI conventions) to Jaeger, Grafana Tempo, Langfuse and others. Captured content is never exported.
 
 ## Install
+
+Requires Go 1.27 or newer. macOS and Linux are tested; Windows builds but is not tested yet.
 
 ```sh
 go install github.com/Andrej997/local-ai-monitor/cmd/monitor@latest
 ```
 
-This puts `monitor` in `$(go env GOPATH)/bin`. The web UI is embedded, so Node is not needed.
+This puts `monitor` in `$(go env GOPATH)/bin` (add it to your `PATH`). The web UI is embedded in the binary.
 
-## Build from source
+From source:
 
 ```sh
-make build      # = go build -o bin/monitor ./cmd/monitor (UI already embedded)
-make ui         # rebuild the UI from web/ (needs Node), then the binary
+git clone https://github.com/Andrej997/local-ai-monitor.git
+cd local-ai-monitor
+make build      # bin/monitor, UI already embedded
 make test
+make ui         # only if you change the UI in web/ (needs Node)
 ```
 
-## Set up in one command
+## Quick start
+
+**1. Start the monitor** and open the UI:
 
 ```sh
-monitor install --dry-run   # show what would change
-monitor install             # wrap every stdio MCP server
-monitor uninstall           # put everything back
+monitor policy init     # creates ~/.monitor/policy.yaml in dry-run mode (records, blocks nothing)
+monitor serve --open    # web UI at http://127.0.0.1:8787/; keep it running
 ```
 
-`install` finds the configs of Claude Desktop, Claude Code (user and per-project servers in `~/.claude.json`) and Cursor (`~/.cursor/mcp.json`). For any other `mcp.json`-style file, such as a project's `.mcp.json`, use `--file PATH`. Only the server entries change: other keys, their order and their values stay as they were. Before each write, the original file is copied to `~/.monitor/backups/`. Running `install` twice changes nothing the second time. Restart the client afterwards.
+Use another terminal for the next steps.
 
-### Remote (HTTP) servers
+**2. Connect your tools.** Pick what you use:
 
 ```sh
-monitor install --remote    # also route remote servers through the proxy
-monitor serve               # must keep running: http://127.0.0.1:8787/mcp/<name>
+# Claude Code: every tool call (built-in tools, connectors, plugins, MCP); start a new session afterwards
+monitor hook install
+
+# Claude Code or your own agents: the LLM calls too, for full request paths
+eval "$(monitor env)"   # then start claude (or your agent) from this shell
+
+# Claude Desktop, Cursor and other MCP clients: wrap the MCP servers in their config
+monitor install --dry-run   # shows what would change
+monitor install             # then restart the client
 ```
 
-With `--remote`, a remote entry's `url` is pointed at the local proxy, and the real URL goes into `~/.monitor/servers.yaml`. Headers such as `Authorization` stay in the client config, and the client keeps sending them; the proxy passes them through.
+**3. Use your agent as usual** and watch the calls appear in the UI. When you know what you want to stop, add rules to `~/.monitor/policy.yaml` and switch `mode: dry-run` to `mode: enforce` (see [Policy](#policy)).
 
-The proxy has these limits:
-- **Loopback only.** It listens only on a loopback address. Requests whose `Host` or `Origin` is not local are rejected, which blocks DNS rebinding from web pages.
-- **Streamable HTTP only.** It speaks the Streamable HTTP transport, with JSON and SSE responses. Legacy SSE servers are skipped.
-- **No OAuth sign-in through the proxy yet.** Remote servers that need it may not work: the client's OAuth discovery would hit the proxy instead of the real server. That is why `--remote` is opt-in.
+Everything is undone with `monitor hook uninstall` and `monitor uninstall`.
 
-## Use with an MCP client by hand
+## Contents
 
-Put `monitor wrap --` in front of the server's command. For example, in Claude Desktop's `claude_desktop_config.json`:
-
-```json
-{
-  "mcpServers": {
-    "filesystem": {
-      "command": "/absolute/path/to/monitor",
-      "args": ["wrap", "--name", "filesystem", "--",
-               "npx", "-y", "@modelcontextprotocol/server-filesystem", "/Users/me/projects"]
-    }
-  }
-}
-```
-
-`--name` is the server name that policy rules match on. Without it, the name is derived from the command (`server-filesystem` here).
+- [Policy](#policy) · [Ask before running](#ask-before-running)
+- [Claude Code hook](#every-claude-code-tool-call-hook)
+- [MCP servers from config files](#mcp-servers-from-config-files-claude-desktop-cursor-claude-code) · [by hand](#use-with-an-mcp-client-by-hand)
+- [LLM calls and request paths](#llm-calls-and-request-paths)
+- [Web UI](#web-ui) · [Terminal](#watch-from-the-terminal)
+- [What is stored](#what-is-stored-and-for-how-long) · [OpenTelemetry](#export-to-opentelemetry)
+- [Settings](#settings-file) · [Environment](#environment)
+- [How it works](#how-it-works) · [Known limitations](#known-limitations) · [Extending](#extending)
 
 ## Policy
 
@@ -142,6 +162,48 @@ monitor hook uninstall
   - In `claude -p`, an `ask` has nobody to answer, so Claude Code refuses the call.
   - A stdio MCP server that is also wrapped (`monitor install`) is recorded twice.
 
+## MCP servers from config files (Claude Desktop, Cursor, Claude Code)
+
+```sh
+monitor install --dry-run   # show what would change
+monitor install             # wrap every stdio MCP server
+monitor uninstall           # put everything back
+```
+
+`install` finds the configs of Claude Desktop, Claude Code (user and per-project servers in `~/.claude.json`) and Cursor (`~/.cursor/mcp.json`). For any other `mcp.json`-style file, such as a project's `.mcp.json`, use `--file PATH`. Only the server entries change: other keys, their order and their values stay as they were. Before each write, the original file is copied to `~/.monitor/backups/`. Running `install` twice changes nothing the second time. Restart the client afterwards.
+
+### Remote (HTTP) servers
+
+```sh
+monitor install --remote    # also route remote servers through the proxy
+monitor serve               # must keep running: http://127.0.0.1:8787/mcp/<name>
+```
+
+With `--remote`, a remote entry's `url` is pointed at the local proxy, and the real URL goes into `~/.monitor/servers.yaml`. Headers such as `Authorization` stay in the client config, and the client keeps sending them; the proxy passes them through.
+
+The proxy has these limits:
+- **Loopback only.** It listens only on a loopback address. Requests whose `Host` or `Origin` is not local are rejected, which blocks DNS rebinding from web pages.
+- **Streamable HTTP only.** It speaks the Streamable HTTP transport, with JSON and SSE responses. Legacy SSE servers are skipped.
+- **No OAuth sign-in through the proxy yet.** Remote servers that need it may not work: the client's OAuth discovery would hit the proxy instead of the real server. That is why `--remote` is opt-in.
+
+## Use with an MCP client by hand
+
+Put `monitor wrap --` in front of the server's command. For example, in Claude Desktop's `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "/absolute/path/to/monitor",
+      "args": ["wrap", "--name", "filesystem", "--",
+               "npx", "-y", "@modelcontextprotocol/server-filesystem", "/Users/me/projects"]
+    }
+  }
+}
+```
+
+`--name` is the server name that policy rules match on. Without it, the name is derived from the command (`server-filesystem` here).
+
 ## LLM calls and request paths
 
 `monitor serve` is also a proxy for the Anthropic and OpenAI APIs. Point the agent at it:
@@ -172,8 +234,6 @@ The UI is embedded in the binary. It has four views and a built-in **Guide** (wh
 
 Calls waiting for approval appear above every view. Like the proxy, the API accepts only local requests. The UI is served with a strict Content-Security-Policy.
 
-UI development: `make dev` (Vite with hot reload; the API goes to a running `monitor serve`).
-
 The API under `/api/v1/` is GET only, except the decision on a call that awaits approval (see *Ask before running*).
 
 ## Watch from the terminal
@@ -195,10 +255,10 @@ By default only metadata and a hash of the arguments are stored, in `~/.monitor/
 | Tool arguments and results, resource contents (MCP and Claude Code tools) | `capture: { tools: true }` | `--capture-tools`, `MONITOR_CAPTURE_TOOLS` |
 | The new messages of each LLM call (not the whole resent history) and the model's output | `capture: { prompts: true }` | `--capture-prompts`, `MONITOR_CAPTURE_PROMPTS` |
 
-Personal data is mostly in what people write to the model, so `prompts` is a separate switch: leave it off unless you need it, and that part needs no redaction at all. The old `capture.content` / `--capture-content` / `MONITOR_CAPTURE_CONTENT` still work and mean `tools`. Captured content is shown in the request details in the UI.
+Personal data is mostly in what people write to the model, so `prompts` is a separate switch: leave it off unless you need it, and that part needs no redaction at all. Captured content is shown in the request details in the UI.
 
 - **Redaction is always on.** API keys and tokens (Anthropic, OpenAI, GitHub, AWS, Slack, Google, Stripe, JWT, Bearer), private keys, passwords in URLs, values under keys such as `password`, `api_key`, `token` or `authorization`, e-mail addresses, card numbers (in card groups such as `1234 5678 9012 3456` or next to a word like "card"/"kartica"; a bare run of digits must pass the Luhn check), IBANs (mod 97) and JMBGs (checksum) are replaced with `[REDACTED:kind]` before anything is written. Images and other base64 data are dropped.
-- **Special categories of personal data** (GDPR art. 9) are redacted too: religion, health, ethnic origin, sexual orientation, political opinion (a vote, a party), trade-union membership, and values under keys such as `religion`, `diagnosis` or `nationality`. "Ja sam katolik" is stored as "Ja sam [REDACTED:religion]". They have no shape, so they are found by vocabulary, and the vocabulary is data, not code: **language packs**, one YAML file per language. English and Serbian (Latin and Cyrillic) are built in; add a language without touching code:
+- **Special categories of personal data** (GDPR art. 9) are redacted too: religion, health, ethnic origin, sexual orientation, political opinion (a vote, a party), trade-union membership, and values under keys such as `religion`, `diagnosis` or `nationality`. "I am Catholic" is stored as "I am [REDACTED:religion]", and "Ja sam katolik" as "Ja sam [REDACTED:religion]". They have no shape, so they are found by vocabulary, and the vocabulary is data, not code: **language packs**, one YAML file per language. English and Serbian (Latin and Cyrillic) are built in; add a language without touching code:
 
   ```sh
   monitor redact --show en > ~/.monitor/redact/de.yaml   # copy a built-in pack, translate the words
@@ -260,11 +320,11 @@ ask:
 | `MONITOR_OTLP_ENDPOINT` | (no export) |
 | `MONITOR_ASK_TIMEOUT` | `60s` |
 
-## Design decisions
+## How it works
 
 ### Shape
 
-- **One binary, local first.** Everything is one Go binary with subcommands; it runs on the developer's machine, with no account and no login. The first user is a single developer with Claude Desktop, Claude Code or Cursor. Features such as authentication or shared state can be added through `pkg/ext` without changing this module. Every span already carries `tenant_id` (always `default`), so a multi-tenant store needs no migration later.
+- **One binary, local first.** Everything is one Go binary with subcommands; it runs on the developer's machine, with no account and no login. The first user is a single developer with Claude Desktop, Claude Code or Cursor. Features such as authentication or shared state can be added through `pkg/ext` without changing this module.
 - **MCP first.** Claude Desktop cannot point its LLM calls at another URL, but its MCP servers can be wrapped. So the MCP layer works on its own, for every client, and the LLM proxy adds the model side where the client allows it (Claude Code, SDKs, your own agents).
 - **No daemon on the request path.** `monitor wrap` and the Claude Code hook load the policy and decide by themselves, and write spans straight to SQLite (WAL, busy timeout; many processes write at once). `monitor serve` is the UI, the HTTP proxies and background jobs (linking, retention, OTLP), and it reads the same database. Blocking never depends on the UI running.
 
@@ -303,16 +363,13 @@ ask:
 - The API is read-only (GET). The one exception is an approval decision, which needs the per-run token (only readable by the UI), a JSON body and a local `Origin`. That stops web pages, not local programs. Rules are edited in `policy.yaml`, not in the UI, until there is authentication.
 - `monitor install` changes only the server entries of a client config and copies every other byte as it was (key order, large numbers), keeps a backup (mode 0600) and writes atomically. Uninstall needs no saved state: the original command is kept after `--`.
 
-### Known limitations
+## Known limitations
 
 - Remote MCP servers that use OAuth may not work through the proxy (the client's OAuth discovery would reach localhost), which is why `--remote` is opt-in. The legacy SSE transport is not supported, nor is Gemini.
 - Subagents (Claude Code `Task`) start their own conversation, so they show up as separate request paths.
 - A stdio server that is wrapped *and* seen by the hook is recorded twice. If the hook process crashes, the call goes through.
 - Special categories are found by vocabulary: paraphrase is missed, names are not recognized.
-
-### Open questions
-
-- Remembered approvals ("allow for this session") and approving from the terminal: left out on purpose for now, so every approval is a deliberate click.
+- Remembered approvals ("allow for this session") and approving from the terminal are left out on purpose for now, so every approval is a deliberate click.
 
 ## Extending
 
@@ -326,7 +383,11 @@ func main() {
 
 Blocking stays in this module: a policy extension that panics or returns an unknown action denies the call, and a failing audit sink is logged without stopping requests. `ext.APIVersion` changes on any incompatible change; `pkg/ext/exttest` has conformance tests for implementations.
 
-## Layout
+## Contributing
+
+Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first: pull requests need a signed [CLA](CLA.md). For UI work, `make dev` runs Vite with hot reload against a running `monitor serve`.
+
+### Code layout
 
 ```
 cmd/monitor/            single binary, subcommands
@@ -354,6 +415,10 @@ internal/store/sqlite/  span storage (pure Go, no cgo)
 internal/event/         span model (OpenTelemetry GenAI–style fields)
 ```
 
+## Security
+
+Please do not open a public issue for a security problem. Report it privately through GitHub: **Security → Report a vulnerability** on this repository.
+
 ## License
 
-Copyright (c) 2026 Andrej Kaločanj Mohači. Licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`); see [NOTICE](NOTICE). Contributions need the [CLA](CLA.md); see [CONTRIBUTING.md](CONTRIBUTING.md). Licenses of bundled dependencies: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) (`make third-party` regenerates it).
+Copyright (c) 2026 Andrej Kaločanj Mohači. Licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`); see [NOTICE](NOTICE). Licenses of bundled dependencies: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
