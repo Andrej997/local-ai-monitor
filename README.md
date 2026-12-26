@@ -49,11 +49,11 @@ make ui         # only if you change the UI in web/ (needs Node)
 **1. Start the monitor** and open the UI:
 
 ```sh
-monitor policy init     # creates ~/.monitor/policy.yaml in dry-run mode (records, blocks nothing)
-monitor serve --open    # web UI at http://127.0.0.1:8787/; keep it running
+monitor policy init       # creates ~/.monitor/policy.yaml in dry-run mode (records, blocks nothing)
+monitor service install   # runs "monitor serve" in the background, also after a restart
 ```
 
-Use another terminal for the next steps.
+Then open http://127.0.0.1:8787/. To run it in a terminal instead: `monitor serve --open` (or just `monitor`), and use another terminal for the next steps.
 
 **2. Connect your tools.** Pick what you use:
 
@@ -79,7 +79,7 @@ Everything is undone with `monitor hook uninstall` and `monitor uninstall`.
 - [Claude Code hook](#every-claude-code-tool-call-hook)
 - [MCP servers from config files](#mcp-servers-from-config-files-claude-desktop-cursor-claude-code) · [by hand](#use-with-an-mcp-client-by-hand)
 - [LLM calls and request paths](#llm-calls-and-request-paths)
-- [Web UI](#web-ui) · [Terminal](#watch-from-the-terminal)
+- [Run in the background](#run-in-the-background) · [Web UI](#web-ui) · [Terminal](#watch-from-the-terminal)
 - [What is stored](#what-is-stored-and-for-how-long) · [OpenTelemetry](#export-to-opentelemetry)
 - [Settings](#settings-file) · [Environment](#environment)
 - [How it works](#how-it-works) · [Known limitations](#known-limitations) · [Extending](#extending)
@@ -234,6 +234,22 @@ claude                  # or any agent/SDK started from this shell
 - **Request paths:** a request that answers a model's tool calls (`tool_result`, `role: tool`, `function_call_output`, `previous_response_id`) continues the trace of the call that asked for them; a new prompt starts a new trace. MCP `tools/call` requests are attached to the LLM call that asked for them by tool name (also `mcp__<server>__<tool>`) and argument hash. An `X-Monitor-Trace` or W3C `traceparent` header (or `_meta.traceparent` in an MCP call) sets the trace explicitly.
 - Other OpenAI-compatible APIs (Ollama, vLLM…): `monitor serve --openai-upstream http://localhost:11434`.
 - Claude Desktop does not let you change its LLM endpoint, so only its MCP layer is visible: its sessions appear as MCP-only paths.
+
+## Run in the background
+
+```sh
+monitor service install [-- serve flags]   # e.g. -- --retention 7d
+monitor service status
+monitor service restart                    # after updating or rebuilding the binary
+monitor service uninstall
+```
+
+It runs `monitor serve` at login and restarts it if it stops: a launchd agent on macOS (`~/Library/LaunchAgents/io.github.andrej997.local-ai-monitor.plist`), a systemd user unit on Linux (`~/.config/systemd/user/local-ai-monitor.service`). The log is `~/.monitor/serve.log`. `--dry-run` shows the file and the commands without changing anything.
+
+- Settings come from `~/.monitor/config.yaml`: a service does not see your shell's variables (except `MONITOR_HOME` and the other path variables, which are copied into the service).
+- macOS does not let background services read the Desktop, Documents or Downloads folders: a binary there would start and hang. If `monitor` lives there (say, a clone on your Desktop), the service runs a copy in `~/.monitor/bin/`, and `monitor service restart` refreshes it.
+- Linux: user services stop when you log out unless you run `loginctl enable-linger $USER`.
+- `install` refuses to start while something else listens on the port, such as a `monitor serve` you started by hand.
 
 ## Web UI
 

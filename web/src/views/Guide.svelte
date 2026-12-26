@@ -36,7 +36,8 @@
   ];
 
   const commands = [
-    ['monitor serve', 'Start the web UI and the local proxy. Keep it running while you work.'],
+    ['monitor serve', 'Start the web UI and the local proxy. Keep it running while you work. "monitor" alone does the same.'],
+    ['monitor service install', 'Run it in the background instead: started at login, restarted if it stops. Also status, restart (after an update) and uninstall.'],
     ['monitor hook install', 'Record (and check) every Claude Code tool call. Undo with monitor hook uninstall.'],
     ['monitor install', 'Route the MCP servers in Claude Desktop, Claude Code and Cursor configs through the monitor. --dry-run shows the change first.'],
     ['eval "$(monitor env)"', 'Send this shell\'s LLM calls (Anthropic, OpenAI) through the monitor, for tokens and request paths.'],

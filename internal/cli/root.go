@@ -36,6 +36,10 @@ Usage:
       proxy for the remote (Streamable HTTP) MCP servers listed in
       servers.yaml, and LLM proxy for Anthropic (/anthropic) and OpenAI
       (/openai) calls. Deletes requests older than the retention period.
+  monitor service install [-- serve flags] | uninstall | status | restart
+      Run "monitor serve" in the background: started at login, restarted if
+      it stops (macOS launchd, Linux systemd). "monitor" with no command
+      runs "monitor serve" in the foreground.
   monitor env [--unset]
       Print ANTHROPIC_BASE_URL / OPENAI_BASE_URL for the LLM proxy:
       eval "$(monitor env)" then start the agent (e.g. claude) in that shell.
@@ -81,8 +85,8 @@ func Main(args []string) int { return Run(args, ext.Set{}) }
 func Run(args []string, set ext.Set) int {
 	exts = set.Defaults()
 	if len(args) == 0 {
-		fmt.Fprint(os.Stderr, fullUsage())
-		return 2
+		fmt.Fprintln(os.Stderr, `monitor: no command, starting "monitor serve" ("monitor help" lists the commands)`)
+		return runServe(nil)
 	}
 	for _, c := range exts.Commands {
 		if c.Name == args[0] {
@@ -110,6 +114,8 @@ func Run(args []string, set ext.Set) int {
 		return runPrune(args[1:])
 	case "redact":
 		return runRedact(args[1:])
+	case "service":
+		return runService(args[1:])
 	case "version", "--version":
 		fmt.Println(versionLine())
 		return 0

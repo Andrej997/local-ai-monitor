@@ -207,7 +207,7 @@ func runServe(args []string) int {
 	}
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, err.Error()+serveHint(err))
 		return 1
 	}
 	logf("web UI: %s", uiURL)
