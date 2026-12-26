@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"local-ai-monitor/pkg/ext"
+	"github.com/Andrej997/local-ai-monitor/pkg/ext"
 )
 
 const trackerTTL = 6 * time.Hour

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
 )
 
 // TraceSummary describes one request path (one agent task, or one MCP

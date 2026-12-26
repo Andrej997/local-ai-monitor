@@ -18,7 +18,7 @@ import (
 
 	_ "modernc.org/sqlite" // pure-Go driver: no cgo, easy cross-compiles
 
-	"local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
 )
 
 const schema = `

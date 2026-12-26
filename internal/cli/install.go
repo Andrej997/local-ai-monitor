@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"local-ai-monitor/internal/clients"
-	"local-ai-monitor/internal/config"
-	"local-ai-monitor/internal/upstream"
+	"github.com/Andrej997/local-ai-monitor/internal/clients"
+	"github.com/Andrej997/local-ai-monitor/internal/config"
+	"github.com/Andrej997/local-ai-monitor/internal/upstream"
 )
 
 func runInstall(args []string) int   { return installCmd("install", args) }

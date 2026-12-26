@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"local-ai-monitor/internal/store/sqlite"
+	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
 )
 
 func openStore(t *testing.T) (*sqlite.Store, string) {

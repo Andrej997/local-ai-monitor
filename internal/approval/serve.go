@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"local-ai-monitor/internal/store/sqlite"
+	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
 )
 
 // Host runs in `monitor serve`: it keeps the heartbeat fresh (so wrappers

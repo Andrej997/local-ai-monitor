@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"local-ai-monitor/internal/upstream"
+	"github.com/Andrej997/local-ai-monitor/internal/upstream"
 )
 
 const self = "/opt/monitor/bin/monitor"

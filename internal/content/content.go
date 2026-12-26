@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	"local-ai-monitor/internal/redact"
+	"github.com/Andrej997/local-ai-monitor/internal/redact"
 )
 
 // Capturer prepares content for storage. A nil *Capturer means capture is

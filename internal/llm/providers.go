@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
 )
 
 // reqInfo is what the proxy needs from an LLM request body.

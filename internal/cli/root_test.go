@@ -6,7 +6,7 @@ package cli
 import (
 	"testing"
 
-	"local-ai-monitor/pkg/ext"
+	"github.com/Andrej997/local-ai-monitor/pkg/ext"
 )
 
 func TestRunDispatchesExtensionCommands(t *testing.T) {

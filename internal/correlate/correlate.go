@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"local-ai-monitor/internal/event"
-	"local-ai-monitor/internal/store/sqlite"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
 )
 
 const (

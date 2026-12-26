@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"local-ai-monitor/internal/event"
-	"local-ai-monitor/internal/policy"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/policy"
 )
 
 type captureSink struct {

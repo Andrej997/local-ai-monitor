@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"local-ai-monitor/internal/approval"
-	"local-ai-monitor/internal/content"
-	"local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/approval"
+	"github.com/Andrej997/local-ai-monitor/internal/content"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
 )
 
 // fakeApprover answers from a channel the test controls.

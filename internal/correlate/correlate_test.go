@@ -13,8 +13,8 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"local-ai-monitor/internal/event"
-	"local-ai-monitor/internal/store/sqlite"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
 )
 
 func TestNameMatches(t *testing.T) {

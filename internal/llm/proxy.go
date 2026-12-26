@@ -30,12 +30,12 @@ import (
 	"strings"
 	"time"
 
-	"local-ai-monitor/internal/approval"
-	"local-ai-monitor/internal/content"
-	"local-ai-monitor/internal/event"
-	"local-ai-monitor/internal/mcp"
-	"local-ai-monitor/internal/policy"
-	"local-ai-monitor/pkg/ext"
+	"github.com/Andrej997/local-ai-monitor/internal/approval"
+	"github.com/Andrej997/local-ai-monitor/internal/content"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/mcp"
+	"github.com/Andrej997/local-ai-monitor/internal/policy"
+	"github.com/Andrej997/local-ai-monitor/pkg/ext"
 )
 
 // DefaultUpstreams are the official API endpoints.

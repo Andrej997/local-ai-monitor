@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"local-ai-monitor/pkg/ext"
+	"github.com/Andrej997/local-ai-monitor/pkg/ext"
 )
 
 // StateStore checks the StateStore contract: values round-trip, overwrite,

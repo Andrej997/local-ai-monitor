@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"local-ai-monitor/internal/approval"
-	"local-ai-monitor/internal/config"
-	"local-ai-monitor/internal/content"
-	"local-ai-monitor/internal/policy"
-	"local-ai-monitor/internal/store/sqlite"
+	"github.com/Andrej997/local-ai-monitor/internal/approval"
+	"github.com/Andrej997/local-ai-monitor/internal/config"
+	"github.com/Andrej997/local-ai-monitor/internal/content"
+	"github.com/Andrej997/local-ai-monitor/internal/policy"
+	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
 )
 
 const pol = `

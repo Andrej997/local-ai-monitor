@@ -10,8 +10,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"local-ai-monitor/internal/config"
-	"local-ai-monitor/internal/policy"
+	"github.com/Andrej997/local-ai-monitor/internal/config"
+	"github.com/Andrej997/local-ai-monitor/internal/policy"
 )
 
 const examplePolicy = `# MCP monitor policy. Changes apply within a second; no restart needed.

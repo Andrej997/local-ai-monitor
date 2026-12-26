@@ -10,8 +10,8 @@ import (
 	"os"
 	"strings"
 
-	"local-ai-monitor/internal/config"
-	"local-ai-monitor/internal/redact"
+	"github.com/Andrej997/local-ai-monitor/internal/config"
+	"github.com/Andrej997/local-ai-monitor/internal/redact"
 )
 
 // runRedact shows what redaction does to a text, and lists the language

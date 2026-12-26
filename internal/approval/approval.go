@@ -19,8 +19,8 @@ import (
 	"strconv"
 	"time"
 
-	"local-ai-monitor/internal/content"
-	"local-ai-monitor/internal/store/sqlite"
+	"github.com/Andrej997/local-ai-monitor/internal/content"
+	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
 )
 
 // Outcome is how an approval request ended.

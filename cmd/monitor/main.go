@@ -8,8 +8,8 @@ package main
 import (
 	"os"
 
-	"local-ai-monitor/pkg/app"
-	"local-ai-monitor/pkg/ext"
+	"github.com/Andrej997/local-ai-monitor/pkg/app"
+	"github.com/Andrej997/local-ai-monitor/pkg/ext"
 )
 
 func main() {

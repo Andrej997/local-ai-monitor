@@ -15,15 +15,15 @@ import (
 	"syscall"
 	"time"
 
-	"local-ai-monitor/internal/approval"
-	"local-ai-monitor/internal/bridge"
-	"local-ai-monitor/internal/config"
-	"local-ai-monitor/internal/content"
-	"local-ai-monitor/internal/event"
-	"local-ai-monitor/internal/mcp"
-	"local-ai-monitor/internal/pipeline"
-	"local-ai-monitor/internal/policy"
-	"local-ai-monitor/internal/store/sqlite"
+	"github.com/Andrej997/local-ai-monitor/internal/approval"
+	"github.com/Andrej997/local-ai-monitor/internal/bridge"
+	"github.com/Andrej997/local-ai-monitor/internal/config"
+	"github.com/Andrej997/local-ai-monitor/internal/content"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/mcp"
+	"github.com/Andrej997/local-ai-monitor/internal/pipeline"
+	"github.com/Andrej997/local-ai-monitor/internal/policy"
+	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
 )
 
 // How long a server gets to exit after the client closes stdin, before

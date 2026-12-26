@@ -11,8 +11,8 @@
 package app
 
 import (
-	"local-ai-monitor/internal/cli"
-	"local-ai-monitor/pkg/ext"
+	"github.com/Andrej997/local-ai-monitor/internal/cli"
+	"github.com/Andrej997/local-ai-monitor/pkg/ext"
 )
 
 // Main runs the command line with the given extensions and returns the

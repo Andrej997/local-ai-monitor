@@ -10,10 +10,10 @@ import (
 	"sort"
 	"strings"
 
-	"local-ai-monitor/pkg/ext"
+	"github.com/Andrej997/local-ai-monitor/pkg/ext"
 )
 
-// Version is set at build time with -ldflags "-X local-ai-monitor/internal/cli.Version=...".
+// Version is set at build time with -ldflags "-X github.com/Andrej997/local-ai-monitor/internal/cli.Version=...".
 var Version = "0.1.0-dev"
 
 const usage = `monitor - local-ai-monitor: see and control what AI agents do (MCP and LLM requests)

@@ -1,4 +1,4 @@
-module local-ai-monitor
+module github.com/Andrej997/local-ai-monitor
 
 go 1.27.5
 

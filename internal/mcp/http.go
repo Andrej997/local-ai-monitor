@@ -16,10 +16,10 @@ import (
 	"sync"
 	"time"
 
-	"local-ai-monitor/internal/approval"
-	"local-ai-monitor/internal/content"
-	"local-ai-monitor/internal/event"
-	"local-ai-monitor/internal/policy"
+	"github.com/Andrej997/local-ai-monitor/internal/approval"
+	"github.com/Andrej997/local-ai-monitor/internal/content"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/policy"
 )
 
 // RoutePrefix is where remote servers are mounted: /mcp/<name>.

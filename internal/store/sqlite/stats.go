@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
 )
 
 // Counts are request totals for a period.

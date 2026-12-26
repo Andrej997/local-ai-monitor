@@ -10,8 +10,8 @@ import (
 	"os"
 	"time"
 
-	"local-ai-monitor/internal/config"
-	"local-ai-monitor/internal/store/sqlite"
+	"github.com/Andrej997/local-ai-monitor/internal/config"
+	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
 )
 
 // runPrune deletes recorded requests older than a given age right away

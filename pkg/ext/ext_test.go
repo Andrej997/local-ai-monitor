@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"local-ai-monitor/pkg/ext"
-	"local-ai-monitor/pkg/ext/exttest"
+	"github.com/Andrej997/local-ai-monitor/pkg/ext"
+	"github.com/Andrej997/local-ai-monitor/pkg/ext/exttest"
 )
 
 func TestMemoryState(t *testing.T) { exttest.StateStore(t, ext.NewMemoryState(1000)) }

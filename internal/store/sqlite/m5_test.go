@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
 )
 
 func TestContentAndPrune(t *testing.T) {

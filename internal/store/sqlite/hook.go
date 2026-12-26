@@ -7,7 +7,7 @@ import (
 	"context"
 	"time"
 
-	"local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
 )
 
 // CompleteToolCall records the result of a call that was stored when it

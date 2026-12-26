@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"local-ai-monitor/internal/event"
-	"local-ai-monitor/internal/policy"
-	"local-ai-monitor/pkg/ext"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/policy"
+	"github.com/Andrej997/local-ai-monitor/pkg/ext"
 )
 
 type orgPolicy struct {

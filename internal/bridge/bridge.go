@@ -12,10 +12,10 @@ import (
 	"io"
 	"time"
 
-	"local-ai-monitor/internal/event"
-	"local-ai-monitor/internal/pipeline"
-	"local-ai-monitor/internal/policy"
-	"local-ai-monitor/pkg/ext"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/pipeline"
+	"github.com/Andrej997/local-ai-monitor/internal/policy"
+	"github.com/Andrej997/local-ai-monitor/pkg/ext"
 )
 
 // PolicyHook adapts an ext.PolicyEngine. It returns nil for the default

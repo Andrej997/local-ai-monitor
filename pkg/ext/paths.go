@@ -3,7 +3,7 @@
 
 package ext
 
-import "local-ai-monitor/internal/config"
+import "github.com/Andrej997/local-ai-monitor/internal/config"
 
 // Paths are the files of this installation, after MONITOR_* overrides.
 type Paths struct {

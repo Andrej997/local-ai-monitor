@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
 )
 
 // ---- captured content ----

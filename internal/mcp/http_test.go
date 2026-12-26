@@ -13,8 +13,8 @@ import (
 	"sync"
 	"testing"
 
-	"local-ai-monitor/internal/event"
-	"local-ai-monitor/internal/policy"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/policy"
 )
 
 // fakeUpstream is a Streamable HTTP MCP server. Requests whose body

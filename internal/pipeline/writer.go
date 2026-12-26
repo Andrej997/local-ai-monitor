@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
 )
 
 // Inserter stores a batch of spans.

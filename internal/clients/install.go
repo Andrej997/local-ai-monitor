@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"local-ai-monitor/internal/upstream"
+	"github.com/Andrej997/local-ai-monitor/internal/upstream"
 )
 
 // Actions reported per server.

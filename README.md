@@ -4,7 +4,15 @@ See and control what AI agents do through MCP servers and LLM APIs. `local-ai-mo
 
 > Status: milestone **M7**: stdio wrapper, MCP HTTP proxy, LLM proxy (Anthropic, OpenAI), request-path correlation, `install`/`uninstall`, policy engine with `allow` / `deny` / `ask`, local event store with retention, optional content capture with redaction, OTLP export, web UI, `monitor tail`, public extension API (`pkg/ext`), Claude Code hook for every tool call.
 
-## Build
+## Install
+
+```sh
+go install github.com/Andrej997/local-ai-monitor/cmd/monitor@latest
+```
+
+This puts `monitor` in `$(go env GOPATH)/bin`. The web UI is embedded, so Node is not needed.
+
+## Build from source
 
 ```sh
 make build      # = go build -o bin/monitor ./cmd/monitor (UI already embedded)
@@ -304,7 +312,6 @@ ask:
 
 ### Open questions
 
-- The Go module path becomes `github.com/<org>/local-ai-monitor` once the repository exists; the command stays `monitor`.
 - Remembered approvals ("allow for this session") and approving from the terminal: left out on purpose for now, so every approval is a deliberate click.
 
 ## Extending
