@@ -33,6 +33,8 @@
     not_regex: 'does not match',
     path_under: 'is under',
     not_path_under: 'is not under',
+    contains_secret: 'contains a secret',
+    not_contains_secret: 'contains no secret',
   };
 </script>
 
@@ -112,7 +114,11 @@
                 when
                 {#each r.when as c, j}
                   {#if j > 0}and{/if}
-                  <code>{c.arg}</code> {opText[c.op] ?? c.op} <code>{c.value}</code>
+                  {#if c.op.endsWith('contains_secret')}
+                    {#if c.arg}<code>{c.arg}</code>{:else}any argument{/if} {opText[c.op]}
+                  {:else}
+                    <code>{c.arg}</code> {opText[c.op] ?? c.op} <code>{c.value}</code>
+                  {/if}
                 {/each}
               </div>
             {/if}

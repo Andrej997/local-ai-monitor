@@ -187,9 +187,6 @@ func parseWhen(n yaml.Node) ([]Condition, error) {
 
 func parseCondition(kv map[string]string) (Condition, error) {
 	c := Condition{Arg: kv["arg"]}
-	if c.Arg == "" {
-		return c, errors.New("condition needs `arg`")
-	}
 	var ops []string
 	for k := range kv {
 		if k == "arg" {
@@ -204,6 +201,13 @@ func parseCondition(kv map[string]string) (Condition, error) {
 		return c, errors.New("condition needs exactly one operator besides `arg`")
 	}
 	c.Op, c.Value = ops[0], kv[ops[0]]
+	if strings.TrimPrefix(c.Op, "not_") == "contains_secret" {
+		if c.Value != "true" {
+			return c, fmt.Errorf("%s: the only value is true (use not_contains_secret for the opposite)", c.Op)
+		}
+	} else if c.Arg == "" {
+		return c, errors.New("condition needs `arg` (only contains_secret may leave it out, to test every argument)")
+	}
 
 	switch strings.TrimPrefix(c.Op, "not_") {
 	case "regex":

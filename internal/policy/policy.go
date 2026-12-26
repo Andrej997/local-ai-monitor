@@ -6,7 +6,10 @@
 // Evaluation is pure and in-memory: it runs on the hot path of every request.
 package policy
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Action is what a rule does with a matching request.
 type Action string
@@ -100,6 +103,9 @@ type Decision struct {
 	Rule     string // "" when the default applied
 	Enforced bool   // false in dry-run mode
 	Reason   string
+	// Detail is what the rule's conditions found, e.g. "the arguments
+	// contain a secret: github-token"; also appended to Reason.
+	Detail string
 }
 
 // Blocked reports whether the request must not proceed.
@@ -130,10 +136,16 @@ func (p *Policy) Evaluate(r Request) Decision {
 		if !rule.appliesTo(r.Kind) || !rule.Match.matches(r) {
 			continue
 		}
-		if !rule.conditionsHold(r.Args) {
+		holds, note := rule.conditionsHoldNote(r.Args)
+		if !holds {
 			continue
 		}
-		return p.decide(rule.Action, rule.Name)
+		d := p.decide(rule.Action, rule.Name)
+		d.Detail = note
+		if note != "" && d.Reason != "" {
+			d.Reason += " (" + note + ")"
+		}
+		return d
 	}
 	return p.decide(p.Default, "")
 }
@@ -263,16 +275,27 @@ func (m Match) matches(r Request) bool {
 // answer cannot be known (an ambiguous path) resolves toward deny: it holds
 // for a deny rule and fails for an allow rule.
 func (r Rule) conditionsHold(args map[string]any) bool {
+	holds, _ := r.conditionsHoldNote(args)
+	return holds
+}
+
+// conditionsHoldNote is conditionsHold, plus what the conditions found
+// (e.g. the kinds of secrets), for the decision's reason.
+func (r Rule) conditionsHoldNote(args map[string]any) (bool, string) {
+	var notes []string
 	for _, c := range r.When {
-		holds, known := c.eval(args)
+		holds, known, note := c.evalNote(args)
 		if !known {
 			holds = r.Action == ActionDeny
 		}
 		if !holds {
-			return false
+			return false, ""
+		}
+		if note != "" {
+			notes = append(notes, note)
 		}
 	}
-	return true
+	return true, strings.Join(notes, "; ")
 }
 
 // globMatch reports whether s matches pattern. '*' matches any run of

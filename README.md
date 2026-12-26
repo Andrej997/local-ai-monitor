@@ -15,7 +15,8 @@ It is a single Go binary with a local web UI. No account, no cloud, no telemetry
 ## Features
 
 - **Every tool call, in one place:** MCP servers over stdio and Streamable HTTP, and with the Claude Code hook also Claude Code's built-in tools (Bash, Write, Edit…), claude.ai connectors and plugins.
-- **Policy in YAML:** `allow`, `deny` or `ask` by server, tool, arguments (`path_under`, `regex`, …), LLM provider or model. Dry-run mode to see what would be blocked. Changes apply within a second; an invalid policy blocks everything (fail-closed).
+- **Policy in YAML:** `allow`, `deny` or `ask` by server, tool, arguments (`path_under`, `regex`, …), LLM provider or model.
+- **Stops secrets from leaving:** a rule with `contains_secret` asks or blocks when an API key, token, private key or password is about to go out in a tool call, such as a `curl` command or a web request. Dry-run mode to see what would be blocked. Changes apply within a second; an invalid policy blocks everything (fail-closed).
 - **Approve risky calls:** `ask` rules hold a call until you click Allow or Deny in the web UI, with a desktop notification.
 - **LLM proxy** for the Anthropic and OpenAI APIs (and OpenAI-compatible ones such as Ollama or vLLM): model, tokens and the tools each response asked for, streamed through without delay.
 - **Request paths:** LLM calls and the tool calls they caused, linked into one trace per agent task, with a waterfall view.
@@ -74,7 +75,7 @@ Everything is undone with `monitor hook uninstall` and `monitor uninstall`.
 
 ## Contents
 
-- [Policy](#policy) · [Ask before running](#ask-before-running)
+- [Policy](#policy) · [Secrets leaving the machine](#secrets-leaving-the-machine) · [Ask before running](#ask-before-running)
 - [Claude Code hook](#every-claude-code-tool-call-hook)
 - [MCP servers from config files](#mcp-servers-from-config-files-claude-desktop-cursor-claude-code) · [by hand](#use-with-an-mcp-client-by-hand)
 - [LLM calls and request paths](#llm-calls-and-request-paths)
@@ -112,7 +113,20 @@ The policy works like this:
 - **Blocked tool calls are not sent to the server.** The agent gets a tool error that names the rule, so the model can adapt.
 - **Tools that are always denied are hidden** from `tools/list`.
 - **`path_under` / `not_path_under` clean `..` before comparing.** On macOS and Windows they also ignore case. Relative paths count as suspicious: deny rules apply to them, allow rules don't.
-- **Condition operators:** `equals`, `prefix`, `contains`, `regex`, `path_under`, plus a `not_` form of each.
+- **Condition operators:** `equals`, `prefix`, `contains`, `regex`, `path_under`, `contains_secret`, plus a `not_` form of each.
+
+### Secrets leaving the machine
+
+`contains_secret: true` holds when a tool call's arguments carry a credential: API keys and tokens of known formats, private keys, JWTs, `Bearer` values, passwords in URLs (`postgres://app:…@db`) and `password=…` / `api_key: …` values, including values under keys such as `password` or `x-api-key`. Without `arg` it checks every argument. Placeholders (`$API_KEY`, `<your-key>`, `changeme`) and plain words do not count, nor do e-mail addresses and other personal data.
+
+```yaml
+  - name: secrets-in-tool-calls      # in the policy that `monitor policy init` writes
+    match: { tool: "*" }
+    when: { contains_secret: true }
+    action: ask                      # or deny
+```
+
+The reason names what was found, e.g. `rule "secrets-in-tool-calls" requires approval (the arguments contain a secret: github-token)`. It catches a key pasted into a `curl` command, sent in a web request or an e-mail, or written to a file; to let your project's own `.env` be written, put an `allow` rule for that path above it.
 
 ### Ask before running
 

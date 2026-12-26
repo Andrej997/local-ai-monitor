@@ -175,7 +175,11 @@ func (h *Handler) Pre(ctx context.Context, in Input) *Output {
 		if d.Rule != "" {
 			what = fmt.Sprintf("rule %q", d.Rule)
 		}
-		return decision("ask", fmt.Sprintf("monitor policy: %s asks you to confirm %s", what, describe(server, tool, isMCP)))
+		msg := fmt.Sprintf("monitor policy: %s asks you to confirm %s", what, describe(server, tool, isMCP))
+		if d.Detail != "" {
+			msg += " (" + d.Detail + ")"
+		}
+		return decision("ask", msg)
 	}
 	h.insert(ctx, sp)
 	return nil

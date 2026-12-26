@@ -163,6 +163,10 @@ rules:
     match: {'{'} server: claude-code, tool: Bash {'}'}
     when: {'{'} arg: command, contains: "push --force" {'}'}
     action: deny
+  - name: secrets-in-tool-calls
+    match: {'{'} tool: "*" {'}'}
+    when: {'{'} contains_secret: true {'}'}
+    action: ask
   - name: confirm-mail
     match: {'{'} server: claude_ai_Gmail, tool: "send*" {'}'}
     action: ask
@@ -178,6 +182,11 @@ rules:
         <li>
           <strong>Conditions</strong> on an argument: <code>equals</code>, <code>prefix</code>, <code>contains</code>, <code>regex</code>,
           <code>path_under</code>, and a <code>not_</code> form of each.
+        </li>
+        <li>
+          <strong>Secrets leaving the machine:</strong> <code>contains_secret: true</code> finds API keys, tokens, private keys,
+          passwords in URLs and <code>password=…</code> values in a tool call's arguments (all of them, or one with <code>arg</code>),
+          for example a key in a <code>curl</code> command. E-mail addresses and other personal data do not count.
         </li>
         <li>An invalid file at startup blocks every call until it is fixed; a broken edit later is ignored and the last good policy stays.</li>
       </ul>

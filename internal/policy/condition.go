@@ -10,11 +10,14 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"github.com/Andrej997/local-ai-monitor/internal/redact"
 )
 
 // Condition tests one argument of a tool call: `{arg: path, not_path_under: "~/projects"}`.
+// contains_secret may leave out arg to test every argument: `{contains_secret: true}`.
 type Condition struct {
-	Arg   string // dot path into the arguments, e.g. "options.path"
+	Arg   string // dot path into the arguments, e.g. "options.path"; "" for all of them
 	Op    string
 	Value string
 	re    *regexp.Regexp
@@ -26,6 +29,7 @@ var knownOps = map[string]bool{
 	"contains": true, "not_contains": true,
 	"regex": true, "not_regex": true,
 	"path_under": true, "not_path_under": true,
+	"contains_secret": true, "not_contains_secret": true,
 }
 
 // macOS and Windows file systems are case-insensitive by default, so
@@ -38,18 +42,40 @@ func (c Condition) negated() bool { return strings.HasPrefix(c.Op, "not_") }
 // A missing argument is known: positive ops fail and negated ops hold.
 // A relative or ~ path is unknown, because only the server knows what it resolves to.
 func (c Condition) eval(args map[string]any) (holds, known bool) {
+	holds, known, _ = c.evalNote(args)
+	return holds, known
+}
+
+// evalNote is eval, plus a note for the decision's reason when the
+// condition found something (the kinds of secrets).
+func (c Condition) evalNote(args map[string]any) (holds, known bool, note string) {
+	if strings.TrimPrefix(c.Op, "not_") == "contains_secret" {
+		var kinds []string
+		if c.Arg == "" {
+			kinds = redact.SecretsIn(args)
+		} else if v, ok := lookupArgValue(args, c.Arg); ok {
+			kinds = redact.SecretsIn(v)
+		}
+		if len(kinds) > 0 {
+			note = "the arguments contain a secret: " + strings.Join(kinds, ", ")
+		}
+		if c.negated() {
+			return len(kinds) == 0, true, ""
+		}
+		return len(kinds) > 0, true, note
+	}
 	v, ok := lookupArg(args, c.Arg)
 	if !ok {
-		return c.negated(), true
+		return c.negated(), true, ""
 	}
 	pos, known := c.positive(v)
 	if !known {
-		return false, false
+		return false, false, ""
 	}
 	if c.negated() {
-		return !pos, true
+		return !pos, true, ""
 	}
-	return pos, true
+	return pos, true, ""
 }
 
 func (c Condition) positive(v string) (bool, bool) {
@@ -89,6 +115,22 @@ func pathUnder(p, base string) (under, known bool) {
 		return true, true
 	}
 	return p == base || strings.HasPrefix(p, base+string(filepath.Separator)), true
+}
+
+// lookupArgValue follows a dot path into args and returns the value as is.
+func lookupArgValue(args map[string]any, path string) (any, bool) {
+	var cur any = args
+	for _, part := range strings.Split(path, ".") {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		cur, ok = m[part]
+		if !ok || cur == nil {
+			return nil, false
+		}
+	}
+	return cur, true
 }
 
 // lookupArg follows a dot path into args and returns the value as a string.

@@ -14,7 +14,7 @@ import (
 	"github.com/Andrej997/local-ai-monitor/internal/policy"
 )
 
-const examplePolicy = `# MCP monitor policy. Changes apply within a second; no restart needed.
+const examplePolicy = `# local-ai-monitor policy. Changes apply within a second; no restart needed.
 #
 # Start in dry-run: nothing is blocked, but "monitor tail --blocked" shows
 # what WOULD be blocked. Switch to "enforce" once the rules look right.
@@ -28,6 +28,9 @@ default: allow       # what happens when no rule matches: allow | deny | ask
 # when:  conditions on tool arguments (all must hold). Operators:
 #        equals, prefix, contains, regex, path_under, each also as not_*.
 #        path_under cleans ".." first; relative paths count as suspicious.
+#        contains_secret: true finds credentials (API keys, tokens, private
+#        keys, passwords in URLs, "password=..."); without arg it checks
+#        every argument.
 # LLM calls (through the LLM proxy, see "monitor env") match on provider
 # and model instead, e.g.  match: { provider: openai, model: "gpt-4*" }
 # Note: "default" applies to LLM calls too.
@@ -39,6 +42,13 @@ rules:
   - name: no-shell
     match: { tool: "*shell*" }
     action: deny
+
+  # A credential in a tool call is about to leave the machine (a curl
+  # command, a web request, an e-mail) or to be written somewhere.
+  - name: secrets-in-tool-calls
+    match: { tool: "*" }
+    when: { contains_secret: true }
+    action: ask
 
   - name: no-secret-files
     match: { tool: "*" }
@@ -172,6 +182,9 @@ func policyTest(args []string) int {
 		verdict = "ALLOW (dry-run; would ask for approval)"
 	}
 	fmt.Printf("%s  rule: %s\n", verdict, rule)
+	if d.Detail != "" {
+		fmt.Printf("  %s\n", d.Detail)
+	}
 	if p.HideTool(*server, *tool) && *tool != "" {
 		fmt.Println("  (this tool is also hidden from tools/list)")
 	}

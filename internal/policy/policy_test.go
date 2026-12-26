@@ -404,3 +404,62 @@ default: allow
 		t.Errorf("default ask status = %s", st)
 	}
 }
+
+func TestContainsSecret(t *testing.T) {
+	p := mustParse(t, `
+mode: enforce
+rules:
+  - name: allow-env-in-project
+    match: { tool: Write }
+    when: { arg: file_path, path_under: "/work/app" }
+    action: allow
+  - name: secrets-out
+    match: { tool: "*" }
+    when: { contains_secret: true }
+    action: ask
+  - name: no-token-in-url
+    match: { tool: fetch }
+    when: { arg: url, contains_secret: true }
+    action: deny
+`)
+	d := p.Evaluate(tool("claude-code", "Bash", map[string]any{"command": `curl -H "Authorization: Bearer abcDEF1234567890ghij" https://api.example.org`}))
+	if !d.NeedsApproval() || d.Rule != "secrets-out" || !strings.Contains(d.Reason, "secret: bearer") {
+		t.Fatalf("bearer in a command: %+v", d)
+	}
+	if d := p.Evaluate(tool("claude-code", "Bash", map[string]any{"command": "git status"})); d.Action != ActionAllow {
+		t.Fatalf("plain command: %+v", d)
+	}
+	if d := p.Evaluate(tool("claude-code", "Write", map[string]any{"file_path": "/work/app/.env", "content": "API_KEY=Zk81bP0qLm2"})); d.Rule != "allow-env-in-project" {
+		t.Fatalf("an earlier allow rule wins: %+v", d)
+	}
+	if d := p.Evaluate(tool("mail", "send", map[string]any{"to": "ana@example.org", "body": "hi"})); d.Action != ActionAllow {
+		t.Fatalf("an e-mail address is not a secret: %+v", d)
+	}
+}
+
+func TestContainsSecretParse(t *testing.T) {
+	for _, bad := range []string{
+		`{ contains_secret: false }`,
+		`{ contains_secret: yes, equals: x }`,
+		`{ equals: x }`, // other operators still need arg
+	} {
+		if _, err := Parse([]byte("rules:\n  - name: r\n    match: { tool: '*' }\n    when: " + bad + "\n    action: deny\n")); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	p := mustParse(t, `
+mode: enforce
+rules:
+  - name: only-clean
+    match: { tool: "*" }
+    when: { arg: body, not_contains_secret: true }
+    action: allow
+default: deny
+`)
+	if d := p.Evaluate(tool("s", "t", map[string]any{"body": "hello"})); d.Action != ActionAllow {
+		t.Fatalf("clean body: %+v", d)
+	}
+	if d := p.Evaluate(tool("s", "t", map[string]any{"body": "key AKIAIOSFODNN7EXAMPLE"})); !d.Blocked() {
+		t.Fatalf("secret in body: %+v", d)
+	}
+}
