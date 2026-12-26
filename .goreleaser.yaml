@@ -1,0 +1,48 @@
+# Copyright (c) 2026 Andrej Kaločanj Mohači
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Release builds: `git tag v0.1.0 && git push origin v0.1.0` runs
+# .github/workflows/release.yml, which runs GoReleaser with this file.
+# Try it locally: goreleaser release --snapshot --clean
+version: 2
+
+project_name: local-ai-monitor
+
+builds:
+  - id: monitor
+    main: ./cmd/monitor
+    binary: monitor
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/Andrej997/local-ai-monitor/internal/cli.Version={{ .Version }}
+
+archives:
+  - id: monitor
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - NOTICE
+      - README.md
+      - THIRD_PARTY_LICENSES.md
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: git
+  sort: asc
+  filters:
+    exclude:
+      - "^Merge "
+
+release:
+  draft: true # review the notes, then publish it on GitHub

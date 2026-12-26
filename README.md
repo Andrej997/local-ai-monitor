@@ -26,13 +26,24 @@ It is a single Go binary with a local web UI. No account, no cloud, no telemetry
 
 ## Install
 
-Requires Go 1.26 or newer. macOS and Linux are tested; Windows builds but is not tested yet.
+macOS and Linux are tested; Windows builds but is not tested yet. The web UI is embedded in the binary.
+
+**Download a binary** from [Releases](https://github.com/Andrej997/local-ai-monitor/releases): pick the archive for your system (`darwin` is macOS, `arm64` is Apple Silicon), unpack it and put `monitor` somewhere on your `PATH`, for example:
+
+```sh
+tar xzf local-ai-monitor_*_darwin_arm64.tar.gz monitor
+mkdir -p ~/.local/bin && mv monitor ~/.local/bin/
+```
+
+The macOS binaries are not notarized by Apple yet. If macOS refuses to open one that you downloaded with a browser, run `xattr -d com.apple.quarantine ~/.local/bin/monitor` once. `checksums.txt` in each release has the SHA-256 of every archive.
+
+**Or with Go** (1.26 or newer):
 
 ```sh
 go install github.com/Andrej997/local-ai-monitor/cmd/monitor@latest
 ```
 
-This puts `monitor` in `$(go env GOPATH)/bin` (add it to your `PATH`). The web UI is embedded in the binary.
+This puts `monitor` in `$(go env GOPATH)/bin`. `monitor version` shows what you have.
 
 From source:
 

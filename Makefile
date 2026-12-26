@@ -1,4 +1,4 @@
-.PHONY: build ui test dev legal-check third-party
+.PHONY: build ui test dev legal-check third-party snapshot
 
 # Go binary with the UI embedded. internal/web/dist is checked in, so this works without Node.
 build:
@@ -16,6 +16,11 @@ test:
 # UI with hot reload at http://localhost:5173; needs `monitor serve` running for the API.
 dev:
 	cd web && npm run dev
+
+# Release archives for every platform in dist/, without publishing anything
+# (needs goreleaser). Real releases: push a tag vX.Y.Z (see .goreleaser.yaml).
+snapshot:
+	goreleaser release --snapshot --clean
 
 # Licenses of the dependencies in the binary and the UI; rerun after changing them.
 third-party:

@@ -7,14 +7,27 @@ package cli
 import (
 	"fmt"
 	"os"
+	"runtime/debug"
 	"sort"
 	"strings"
 
 	"github.com/Andrej997/local-ai-monitor/pkg/ext"
 )
 
-// Version is set at build time with -ldflags "-X github.com/Andrej997/local-ai-monitor/internal/cli.Version=...".
-var Version = "0.1.0-dev"
+// Version is set at build time with -ldflags "-X github.com/Andrej997/local-ai-monitor/internal/cli.Version=..."
+// (release builds). Otherwise it is the module version that `go install
+// ...@v0.1.0` records, or "dev" for a build from a checkout.
+var Version = ""
+
+func init() {
+	if Version != "" {
+		return
+	}
+	Version = "dev"
+	if bi, ok := debug.ReadBuildInfo(); ok && strings.HasPrefix(bi.Main.Version, "v") {
+		Version = strings.TrimPrefix(bi.Main.Version, "v")
+	}
+}
 
 const usage = `monitor - local-ai-monitor: see and control what AI agents do (MCP and LLM requests)
 
