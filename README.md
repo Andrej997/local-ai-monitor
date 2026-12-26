@@ -3,7 +3,8 @@
 **See and control what your AI agents do: every tool call and every LLM request, on your own machine.**
 
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/go-1.27%2B-00ADD8.svg)](go.mod)
+[![CI](https://github.com/Andrej997/local-ai-monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/Andrej997/local-ai-monitor/actions/workflows/ci.yml)
+[![Go](https://img.shields.io/badge/go-1.26%2B-00ADD8.svg)](go.mod)
 
 `local-ai-monitor` sits between your AI tools (Claude Code, Claude Desktop, Cursor, your own agents) and the MCP servers and LLM APIs they call. It records every request, blocks what your policy forbids before it runs, can hold a risky call until you approve it, and shows one agent task as one request path, from the prompt through each model call to each tool it ran.
 
@@ -24,7 +25,7 @@ It is a single Go binary with a local web UI. No account, no cloud, no telemetry
 
 ## Install
 
-Requires Go 1.27 or newer. macOS and Linux are tested; Windows builds but is not tested yet.
+Requires Go 1.26 or newer. macOS and Linux are tested; Windows builds but is not tested yet.
 
 ```sh
 go install github.com/Andrej997/local-ai-monitor/cmd/monitor@latest
