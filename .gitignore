@@ -1,0 +1,9 @@
+/bin/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+*.pem
+*.key
+/web/node_modules/

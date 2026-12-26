@@ -1,0 +1,201 @@
+<!-- Copyright (c) 2026 Andrej Kaločanj Mohači
+     SPDX-License-Identifier: AGPL-3.0-only -->
+<script>
+  import StatusBadge from './StatusBadge.svelte';
+  import Redacted from './Redacted.svelte';
+  import Icon from './Icon.svelte';
+  import { fmtMs, fmtTokens, get, isLLM, pretty, toolCallsOf, shownStatus, redactionsOf, infoOf } from './api.js';
+
+  // inPath: the drawer is opened from the request path view, so no link back to it.
+  let { span, onclose, inPath = false } = $props();
+  // Special categories are redacted too (capture.sensitive_categories).
+  const categories = infoOf().redact_categories ?? true;
+
+  $effect(() => {
+    const onKey = (e) => e.key === 'Escape' && onclose();
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  });
+
+  // Attributes shown in their own form, or not useful to read raw.
+  const special = new Set(['tool_calls', 'tool_results', 'stop_reason', 'user_agent', 'approval', 'approval_wait_ms', 'source']);
+
+  // Captured content (only with capture.tools / capture.prompts).
+  let content = $state(null);
+  let contentError = $state('');
+  $effect(() => {
+    content = null;
+    contentError = '';
+    if (!span.has_content) return;
+    const id = span.span_id;
+    get(`spans/${encodeURIComponent(id)}/content`)
+      .then((c) => id === span.span_id && (content = c))
+      .catch((e) => (contentError = e.message));
+  });
+  // Model output is {text, tool_calls}; show the text as text.
+  let llmOut = $derived.by(() => {
+    if (!llm || !content?.output) return null;
+    try {
+      const o = JSON.parse(content.output);
+      return typeof o === 'object' && o ? o : null;
+    } catch {
+      return null;
+    }
+  });
+
+  // Redacted values in the captured content, by kind.
+  let redactions = $derived(content ? Object.entries(redactionsOf(content.input, content.output)).sort((a, b) => b[1] - a[1]) : []);
+  let redactedTotal = $derived(redactions.reduce((n, [, c]) => n + c, 0));
+
+  let approval = $derived(span.attrs?.approval);
+  let waited = $derived(fmtMs(Number(span.attrs?.approval_wait_ms ?? 0)));
+
+  let llm = $derived(isLLM(span));
+  let rule = $derived(span.policy_rule || 'the default action');
+  let calls = $derived(toolCallsOf(span));
+  let u = $derived(span.usage);
+  let linkLabel = $derived(
+    {
+      explicit: 'explicit (trace header)',
+      heuristic: llm ? 'continues earlier tool calls' : 'matched to the LLM call that asked for it',
+      tool_use: 'exact: Claude Code reported the tool_use id',
+      session: span.attrs?.source === 'hook' ? 'Claude Code session only' : 'MCP session only',
+    }[span.link_kind] ?? '',
+  );
+  let fields = $derived(
+    [
+      ['Time', new Date(span.time).toLocaleString()],
+      ['Provider', span.provider],
+      ['Model', span.model],
+      ['Server', span.server],
+      ['Method', span.method],
+      ['Tool', span.tool],
+      ['Resource', span.resource],
+      ['Duration', span.status === 'blocked' ? '' : fmtMs(span.duration_ms)],
+      ['Tokens', u ? `${fmtTokens(u.input)} in · ${fmtTokens(u.cache_read)} cached · ${fmtTokens(u.cache_write)} cache write · ${fmtTokens(u.output)} out` : ''],
+      ['Stop reason', span.attrs?.stop_reason],
+      ['Client', span.client],
+      ['User agent', span.attrs?.user_agent],
+      [llm ? '' : 'Session', llm ? '' : span.session],
+      ['Linked', linkLabel],
+      ['Policy', span.policy_action ? `${span.policy_action}${span.policy_rule ? ` (${span.policy_rule})` : ' (default)'}` : ''],
+      ['Error', span.status === 'blocked' ? '' : span.error],
+      ['Arguments hash', span.args_hash],
+      ...Object.entries(span.attrs ?? {})
+        .filter(([k]) => !special.has(k))
+        .map(([k, v]) => [k.replaceAll('_', ' '), v]),
+    ].filter(([k, v]) => k && v),
+  );
+  const mono = new Set(['Session', 'Arguments hash', 'Tool', 'Resource', 'Method', 'Model', 'tool use id', 'request id', 'response id', 'api key']);
+</script>
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div class="scrim" onclick={onclose}></div>
+<div class="drawer" role="dialog" aria-modal="true" aria-label="Request details">
+  <header>
+    <h2>{span.tool || span.resource || span.model || span.method}</h2>
+    <button onclick={onclose} aria-label="Close">Close</button>
+  </header>
+  <StatusBadge status={shownStatus(span)} />
+
+  {#if approval === 'asked_in_claude'}
+    <p class="explain asked">
+      <strong>{rule}</strong> asked for confirmation in Claude Code's own prompt. No result was reported, so the call
+      was not run: it was rejected there, interrupted, or nobody could answer (non-interactive mode).
+    </p>
+  {:else if approval === 'approved' && span.attrs?.source === 'hook' && !span.attrs?.approval_wait_ms}
+    <p class="explain asked">
+      <strong>{rule}</strong> asked for confirmation in Claude Code, and it was allowed there.
+    </p>
+  {:else if approval === 'approved'}
+    <p class="explain asked">
+      <strong>{rule}</strong> asked for approval; you allowed it after {waited}.
+    </p>
+  {:else if approval}
+    <p class="explain blocked">
+      <strong>{rule}</strong> asked for approval:
+      {#if approval === 'denied'}you denied it after {waited}.
+      {:else if approval === 'expired'}nobody answered within the time limit, so it was denied.
+      {:else if approval === 'unavailable'}<code>monitor serve</code> was not running, so nobody could approve it and it was denied.
+      {:else if approval === 'canceled'}the client canceled the request while it waited.
+      {:else}{approval}.{/if}
+      {#if approval !== 'canceled'}The {llm ? 'request' : 'call'} was not executed.{/if}
+    </p>
+  {:else if span.status === 'blocked'}
+    <p class="explain blocked">
+      Blocked by <strong>{rule}</strong>.
+      {#if llm}
+        The request never reached {span.provider}; the agent got HTTP 403 with a message that names the rule.
+      {:else}
+        The call never reached the server; the agent got an error that names the rule.
+      {/if}
+    </p>
+  {:else if span.status === 'would-block'}
+    <p class="explain would-block">
+      <strong>{rule}</strong> would have blocked this call. The policy is in dry-run mode, so it went through.
+    </p>
+  {/if}
+
+  {#if !inPath && span.trace_id && (llm || span.link_kind !== 'session')}
+    <p><a href={'#/paths/' + encodeURIComponent(span.trace_id)} onclick={onclose}>Open the request path →</a></p>
+  {/if}
+
+  <dl>
+    {#each fields as [k, v]}
+      <dt>{k}</dt>
+      <dd class:mono={mono.has(k)}>{v}</dd>
+    {/each}
+  </dl>
+
+  {#if calls.length}
+    <h3 class="sub-h">Tool calls the model asked for</h3>
+    <ul class="calls">
+      {#each calls as c}
+        <li><span class="mono">{c.name}</span> <span class="muted mono">{c.id}</span></li>
+      {/each}
+    </ul>
+  {/if}
+
+  {#if span.has_content}
+    <h3 class="sub-h">{llm ? 'Prompt (new messages)' : span.resource ? 'Resource' : 'Arguments'}</h3>
+    {#if contentError}
+      <p class="note">Cannot load content: {contentError}</p>
+    {:else if !content}
+      <p class="note">Loading…</p>
+    {:else}
+      {#if redactedTotal}
+        <div class="red-summary" role="note">
+          <Icon kind="redacted" />
+          <strong>{redactedTotal} {redactedTotal === 1 ? 'value' : 'values'} redacted before storage</strong>
+          {#each redactions as [kind, n]}<span class="chip">{kind}{n > 1 ? ` × ${n}` : ''}</span>{/each}
+        </div>
+      {/if}
+      {#if content.input}<pre class="content"><Redacted text={pretty(content.input)} /></pre>{:else}<p class="note">Nothing captured.</p>{/if}
+      <h3 class="sub-h">{llm ? 'Model output' : 'Result'}</h3>
+      {#if llmOut}
+        {#if llmOut.text}<pre class="content prose"><Redacted text={llmOut.text} /></pre>{/if}
+        {#if llmOut.tool_calls?.length}<pre class="content"><Redacted text={JSON.stringify(llmOut.tool_calls, null, 2)} /></pre>{/if}
+        {#if llmOut.error}<pre class="content"><Redacted text={llmOut.error} /></pre>{/if}
+      {:else if content.output}
+        <pre class="content"><Redacted text={pretty(content.output)} /></pre>
+      {:else}
+        <p class="note">{span.status === 'blocked' || shownStatus(span) === 'not-run' ? 'None: the call was not executed.' : 'Nothing captured.'}</p>
+      {/if}
+    {/if}
+    <p class="note">
+      Captured with content capture on. Keys, tokens and passwords, e-mail addresses, card numbers, IBANs and JMBGs are
+      redacted before storage{#if categories}, and so are special categories of personal data (religion, health,
+      ethnicity, sexual orientation, political opinion, union membership){/if}. Names are not recognized.
+    </p>
+  {:else}
+    <p class="note">
+      {#if llm}
+        Prompts and responses are not stored: only the model, token counts and the tools the model asked for.
+        Set <code>capture.prompts: true</code> in <code>config.yaml</code> to store them, redacted.
+      {:else}
+        Tool arguments are not stored, only their hash. Equal hashes mean the same arguments.
+        Set <code>capture.tools: true</code> in <code>config.yaml</code> to store them, redacted.
+      {/if}
+    </p>
+  {/if}
+</div>

@@ -1,0 +1,34 @@
+<!-- Copyright (c) 2026 Andrej Kaločanj Mohači
+     SPDX-License-Identifier: AGPL-3.0-only -->
+<script>
+  // Status icons. Color is never the only signal: every icon sits next to a text label.
+  let { kind } = $props();
+</script>
+
+<svg class="icon {kind}" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+  {#if kind === 'ok'}
+    <circle cx="8" cy="8" r="7" fill="currentColor" />
+    <path d="M4.6 8.3l2.2 2.2 4.6-4.8" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+  {:else if kind === 'blocked'}
+    <circle cx="8" cy="8" r="6.1" fill="none" stroke="currentColor" stroke-width="2" />
+    <path d="M3.7 12.3l8.6-8.6" stroke="currentColor" stroke-width="2" />
+  {:else if kind === 'would'}
+    <path d="M8 1.4l7 12.6H1z" fill="currentColor" stroke="currentColor" stroke-linejoin="round" />
+    <path d="M8 6v3.4" stroke="#0b0b0b" stroke-width="1.6" stroke-linecap="round" />
+    <circle cx="8" cy="11.7" r=".95" fill="#0b0b0b" />
+  {:else if kind === 'error'}
+    <circle cx="8" cy="8" r="7" fill="currentColor" />
+    <path d="M8 4.3v4.4" stroke="#fff" stroke-width="1.8" stroke-linecap="round" />
+    <circle cx="8" cy="11.4" r="1" fill="#fff" />
+  {:else if kind === 'ask'}
+    <circle cx="8" cy="8" r="7" fill="currentColor" />
+    <path d="M5.9 6.1a2.2 2.2 0 1 1 3.1 2c-.6.3-1 .7-1 1.3v.4" stroke="#0b0b0b" stroke-width="1.6" fill="none" stroke-linecap="round" />
+    <circle cx="8" cy="12" r=".95" fill="#0b0b0b" />
+  {:else if kind === 'redacted'}
+    <rect x="2.5" y="7.4" width="11" height="7.6" rx="1.8" fill="currentColor" />
+    <path d="M4.9 7.6V4.9a3.1 3.1 0 0 1 6.2 0v2.7" stroke="currentColor" stroke-width="1.6" fill="none" />
+  {:else if kind === 'conditional'}
+    <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.6" />
+    <path d="M8 1.8a6.2 6.2 0 0 1 0 12.4z" fill="currentColor" />
+  {/if}
+</svg>

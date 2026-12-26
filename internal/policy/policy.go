@@ -1,0 +1,307 @@
+// Copyright (c) 2026 Andrej Kaločanj Mohači
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Package policy decides whether an MCP (and later LLM) request may proceed.
+//
+// Evaluation is pure and in-memory: it runs on the hot path of every request.
+package policy
+
+import "fmt"
+
+// Action is what a rule does with a matching request.
+type Action string
+
+const (
+	ActionAllow Action = "allow"
+	ActionDeny  Action = "deny"
+	// ActionAsk holds the call until the developer approves or denies it
+	// (in the web UI). No decision in time, or nobody to ask, means deny.
+	ActionAsk Action = "ask"
+)
+
+// Mode says whether denies are enforced or only recorded.
+type Mode string
+
+const (
+	ModeEnforce Mode = "enforce"
+	ModeDryRun  Mode = "dry-run"
+)
+
+// Kind is the kind of request being evaluated.
+type Kind int
+
+const (
+	KindTool     Kind = iota + 1 // MCP tools/call
+	KindResource                 // MCP resources/read
+	KindLLM                      // LLM API call (milestone M4)
+)
+
+// Policy is a parsed policy file.
+type Policy struct {
+	Version int
+	Mode    Mode
+	Default Action
+	Rules   []Rule
+	Source  string // file it was loaded from; "" when no file exists
+
+	// Invalid is set when the policy file cannot be loaded and there is no
+	// earlier valid version to fall back to. An invalid policy blocks every
+	// tool call and resource read (fail-closed) and says why.
+	Invalid string
+}
+
+// Rule is one entry of the rules list. The first rule that matches wins.
+type Rule struct {
+	Name   string
+	Match  Match
+	When   []Condition
+	Action Action
+}
+
+// Match selects requests by glob patterns; an empty field matches anything.
+type Match struct {
+	Server   string
+	Tool     string
+	Resource string
+	Provider string
+	Model    string
+}
+
+// Request describes what is about to happen.
+type Request struct {
+	Kind     Kind
+	Server   string
+	Tool     string
+	Resource string
+	Provider string
+	Model    string
+	Args     map[string]any
+	// Who is calling; not used by the YAML rules, passed to extensions.
+	Client  string
+	Session string
+}
+
+// Hook lets an extension make the final decision after the local policy
+// (see pkg/ext.PolicyEngine). Nil keeps the local decision.
+type Hook func(r Request, local Decision) Decision
+
+// Decide evaluates r and applies the hook, if any.
+func Decide(p *Policy, hook Hook, r Request) Decision {
+	d := p.Evaluate(r)
+	if hook != nil {
+		d = hook(r, d)
+	}
+	return d
+}
+
+// Decision is the outcome of evaluating a request.
+type Decision struct {
+	Action   Action
+	Rule     string // "" when the default applied
+	Enforced bool   // false in dry-run mode
+	Reason   string
+}
+
+// Blocked reports whether the request must not proceed.
+func (d Decision) Blocked() bool { return d.Action == ActionDeny && d.Enforced }
+
+// NeedsApproval reports whether the request must wait for the developer.
+// In dry-run mode an ask rule is only recorded.
+func (d Decision) NeedsApproval() bool { return d.Action == ActionAsk && d.Enforced }
+
+// AllowAll is the policy in effect when no policy file exists.
+func AllowAll() *Policy {
+	return &Policy{Version: 1, Mode: ModeEnforce, Default: ActionAllow}
+}
+
+func invalidPolicy(source string, err error) *Policy {
+	return &Policy{Version: 1, Mode: ModeEnforce, Default: ActionDeny, Source: source, Invalid: err.Error()}
+}
+
+// Evaluate returns the decision for r.
+func (p *Policy) Evaluate(r Request) Decision {
+	if p.Invalid != "" {
+		return Decision{
+			Action: ActionDeny, Rule: "invalid-policy", Enforced: true,
+			Reason: "the policy file is invalid, so every call is blocked until it is fixed (" + p.Invalid + ")",
+		}
+	}
+	for _, rule := range p.Rules {
+		if !rule.appliesTo(r.Kind) || !rule.Match.matches(r) {
+			continue
+		}
+		if !rule.conditionsHold(r.Args) {
+			continue
+		}
+		return p.decide(rule.Action, rule.Name)
+	}
+	return p.decide(p.Default, "")
+}
+
+func (p *Policy) decide(a Action, rule string) Decision {
+	d := Decision{Action: a, Rule: rule, Enforced: p.Mode == ModeEnforce}
+	switch a {
+	case ActionDeny:
+		if rule != "" {
+			d.Reason = fmt.Sprintf("denied by rule %q", rule)
+		} else {
+			d.Reason = "denied by the default policy"
+		}
+	case ActionAsk:
+		if rule != "" {
+			d.Reason = fmt.Sprintf("rule %q requires approval", rule)
+		} else {
+			d.Reason = "the default policy requires approval"
+		}
+	}
+	return d
+}
+
+// HideTool reports whether a tool should be removed from tools/list because
+// every call to it would be blocked, whatever the arguments.
+func (p *Policy) HideTool(server, tool string) bool {
+	if p.Invalid != "" || p.Mode != ModeEnforce {
+		// Keep tools visible so calls reach us and the agent sees why they fail.
+		return false
+	}
+	denied, _ := p.alwaysDenied(server, tool)
+	return denied
+}
+
+// Tool states reported by ToolStatus.
+const (
+	StateAllowed     = "allowed"     // no call is denied
+	StateConditional = "conditional" // depends on the arguments
+	StateDenied      = "denied"      // every call is blocked (and the tool is hidden)
+	StateWouldDeny   = "would-deny"  // every call would be blocked, but the mode is dry-run
+	StateAsk         = "ask"         // every call waits for the developer's approval
+)
+
+// ToolStatus summarizes what the policy does with calls to a tool, and the
+// rules responsible (none when the default applies). For a conditional tool
+// it lists every rule whose conditions can decide a call.
+func (p *Policy) ToolStatus(server, tool string) (state string, rules []string) {
+	if p.Invalid != "" {
+		return StateDenied, []string{"invalid-policy"}
+	}
+	if denied, r := p.alwaysDenied(server, tool); denied {
+		if r != "" {
+			rules = []string{r}
+		}
+		if p.Mode == ModeDryRun {
+			return StateWouldDeny, rules
+		}
+		return StateDenied, rules
+	}
+	req := Request{Kind: KindTool, Server: server, Tool: tool}
+	for _, rule := range p.Rules {
+		if !rule.appliesTo(req.Kind) || !rule.Match.matches(req) {
+			continue
+		}
+		if len(rule.When) > 0 {
+			rules = append(rules, rule.Name)
+			continue
+		}
+		if len(rules) == 0 {
+			if rule.Action == ActionAsk && p.Mode == ModeEnforce {
+				return StateAsk, []string{rule.Name}
+			}
+			return StateAllowed, []string{rule.Name}
+		}
+		return StateConditional, rules // later rules are never reached
+	}
+	if len(rules) > 0 {
+		return StateConditional, rules
+	}
+	if p.Default == ActionAsk && p.Mode == ModeEnforce {
+		return StateAsk, nil
+	}
+	return StateAllowed, nil
+}
+
+// alwaysDenied reports whether every call to the tool is denied, and by which rule.
+func (p *Policy) alwaysDenied(server, tool string) (bool, string) {
+	req := Request{Kind: KindTool, Server: server, Tool: tool}
+	for _, rule := range p.Rules {
+		if !rule.appliesTo(req.Kind) || !rule.Match.matches(req) {
+			continue
+		}
+		if len(rule.When) > 0 {
+			if rule.Action != ActionDeny {
+				return false, "" // some calls may be allowed (or approved)
+			}
+			continue // a conditional deny may not fire; later rules decide the rest
+		}
+		return rule.Action == ActionDeny, rule.Name
+	}
+	return p.Default == ActionDeny, ""
+}
+
+func (r Rule) appliesTo(k Kind) bool {
+	m := r.Match
+	switch {
+	case m.Provider != "" || m.Model != "":
+		return k == KindLLM
+	case m.Tool != "":
+		return k == KindTool
+	case m.Resource != "":
+		return k == KindResource
+	default: // server-only rule: the whole MCP server
+		return k == KindTool || k == KindResource
+	}
+}
+
+func (m Match) matches(r Request) bool {
+	return globMatch(m.Server, r.Server) &&
+		globMatch(m.Tool, r.Tool) &&
+		globMatch(m.Resource, r.Resource) &&
+		globMatch(m.Provider, r.Provider) &&
+		globMatch(m.Model, r.Model)
+}
+
+// conditionsHold reports whether all conditions hold. A condition whose
+// answer cannot be known (an ambiguous path) resolves toward deny: it holds
+// for a deny rule and fails for an allow rule.
+func (r Rule) conditionsHold(args map[string]any) bool {
+	for _, c := range r.When {
+		holds, known := c.eval(args)
+		if !known {
+			holds = r.Action == ActionDeny
+		}
+		if !holds {
+			return false
+		}
+	}
+	return true
+}
+
+// globMatch reports whether s matches pattern. '*' matches any run of
+// characters (including '/'), '?' exactly one. An empty pattern matches all.
+func globMatch(pattern, s string) bool {
+	if pattern == "" {
+		return true
+	}
+	p, str := []rune(pattern), []rune(s)
+	pi, si := 0, 0
+	star, mark := -1, 0
+	for si < len(str) {
+		switch {
+		case pi < len(p) && (p[pi] == '?' || p[pi] == str[si]):
+			pi++
+			si++
+		case pi < len(p) && p[pi] == '*':
+			star, mark = pi, si
+			pi++
+		case star != -1:
+			pi = star + 1
+			mark++
+			si = mark
+		default:
+			return false
+		}
+	}
+	for pi < len(p) && p[pi] == '*' {
+		pi++
+	}
+	return pi == len(p)
+}

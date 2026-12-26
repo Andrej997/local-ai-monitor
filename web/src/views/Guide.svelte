@@ -1,0 +1,274 @@
+<!-- Copyright (c) 2026 Andrej Kaločanj Mohači
+     SPDX-License-Identifier: AGPL-3.0-only -->
+<script>
+  import { get } from '../lib/api.js';
+  import StatusBadge from '../lib/StatusBadge.svelte';
+  import Icon from '../lib/Icon.svelte';
+
+  // Live values (paths, settings) so the guide describes this install.
+  let status = $state(null);
+  $effect(() => {
+    get('status')
+      .then((s) => (status = s))
+      .catch(() => {});
+  });
+  let info = $derived(status?.info ?? {});
+  let addr = $derived(info.proxy_addr || '127.0.0.1:8787');
+
+  const toc = [
+    ['what', 'What it does'],
+    ['start', 'Quick start'],
+    ['screens', 'The screens'],
+    ['statuses', 'Statuses'],
+    ['policy', 'Policy rules'],
+    ['content', 'What is stored'],
+    ['commands', 'Commands'],
+    ['files', 'Files and settings'],
+    ['limits', 'Good to know'],
+  ];
+
+  const statuses = [
+    ['ok', 'The call went through, and the policy allowed it.'],
+    ['blocked', 'A rule stopped the call. It never reached the tool or the model; the agent got an error that names the rule.'],
+    ['would-block', 'A rule would have stopped it, but the policy is in dry-run mode, so it went through. Use this to try rules safely.'],
+    ['error', 'The call ran and failed (the tool or the provider returned an error).'],
+    ['not-run', 'Claude Code asked you to confirm, and the call did not run (rejected, interrupted, or nobody answered).'],
+  ];
+
+  const commands = [
+    ['monitor serve', 'Start the web UI and the local proxy. Keep it running while you work.'],
+    ['monitor hook install', 'Record (and check) every Claude Code tool call. Undo with monitor hook uninstall.'],
+    ['monitor install', 'Route the MCP servers in Claude Desktop, Claude Code and Cursor configs through the monitor. --dry-run shows the change first.'],
+    ['eval "$(monitor env)"', 'Send this shell\'s LLM calls (Anthropic, OpenAI) through the monitor, for tokens and request paths.'],
+    ['monitor policy init', 'Write a starter policy in dry-run mode.'],
+    ['monitor policy check', 'Validate the policy file.'],
+    ['monitor policy test …', 'Ask what the policy would do with one call.', 'monitor policy test --server claude-code --tool Bash --args \'{"command":"rm -rf x"}\''],
+    ['monitor tail -f', 'Watch requests in the terminal.'],
+    ['monitor prune --older-than 7d', 'Delete old requests now.'],
+    ['monitor redact "some text"', 'Show how a text would be stored after redaction. --list shows the language packs, --show en prints one as a template.'],
+    ['monitor version', 'Show the version.'],
+  ];
+</script>
+
+<div class="guide">
+  <nav class="guide-toc" aria-label="Guide contents">
+    {#each toc as [id, label]}
+      <a href={'#/guide'} onclick={(e) => { e.preventDefault(); document.getElementById('g-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>{label}</a>
+    {/each}
+  </nav>
+
+  <div class="guide-body">
+    <section id="g-what">
+      <h2>What it does</h2>
+      <p>
+        <strong>monitor</strong> sits on the path between an AI agent (Claude Code, Claude Desktop, Cursor…) and what it uses: its tools,
+        MCP servers and the LLM API. It <strong>records</strong> every request, <strong>blocks</strong> what your policy forbids before it
+        happens, can <strong>ask you</strong> first, and ties one task's model calls and tool calls into a <strong>request path</strong>.
+        Everything runs on this machine; nothing leaves it unless you turn on OpenTelemetry export (and captured content never does).
+      </p>
+      <div class="layers">
+        <div class="layer">
+          <span class="kind">TOOL</span>
+          <h3>Claude Code tools</h3>
+          <p>Bash, Write, Edit, WebFetch, connectors and plugins, through a Claude Code hook.</p>
+        </div>
+        <div class="layer">
+          <span class="kind mcp">MCP</span>
+          <h3>MCP servers</h3>
+          <p>Local (stdio) and remote servers from your client's config, through a small wrapper or proxy.</p>
+        </div>
+        <div class="layer">
+          <span class="kind llm">LLM</span>
+          <h3>Model calls</h3>
+          <p>Anthropic and OpenAI APIs through a local proxy: model, tokens, and which tool calls the model asked for.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="g-start">
+      <h2>Quick start</h2>
+      <ol class="steps">
+        <li>
+          <h3>Start the monitor</h3>
+          <pre>monitor serve</pre>
+          <p>Then open <code>http://{addr}/</code>. This page is it.</p>
+        </li>
+        <li>
+          <h3>Connect your agent</h3>
+          <pre>monitor hook install        # every Claude Code tool call
+monitor install --dry-run   # MCP servers in client configs (drop --dry-run to apply)
+eval "$(monitor env)"       # LLM calls from agents started in this shell</pre>
+          <p>Restart the client afterwards. Any one of the three is enough to start.</p>
+        </li>
+        <li>
+          <h3>Watch, then decide what to block</h3>
+          <pre>monitor policy init</pre>
+          <p>
+            The starter policy is in <strong>dry-run</strong> mode: nothing is blocked, and calls a rule would stop show as
+            <em>Would block</em>. When the rules look right, set <code>mode: enforce</code>.
+          </p>
+        </li>
+      </ol>
+    </section>
+
+    <section id="g-screens">
+      <h2>The screens</h2>
+      <dl class="defs">
+        <dt>Live</dt>
+        <dd>
+          Every request as it happens. The tiles count the last 24 hours; click one to filter the table (click it again to show
+          everything). Click a row for details: why it was blocked, timing, tokens and, with content capture on, the redacted
+          arguments and result.
+        </dd>
+        <dt>Request paths</dt>
+        <dd>
+          One agent task per entry: each model call, the tool calls it led to and how long each took, as a timeline. Blocked
+          calls are marked. Needs the LLM calls to go through the monitor (<code>monitor env</code>).
+        </dd>
+        <dt>Tools</dt>
+        <dd>Every server and its tools, what the policy does with each one, and how often each was called, blocked or failed.</dd>
+        <dt>Policy</dt>
+        <dd>The active rules in order, how often each matched, and a warning when the mode is dry-run or the file is invalid.</dd>
+      </dl>
+      <p class="muted">
+        A call held by an <code>ask</code> rule appears at the top of every screen with <strong>Allow once</strong> and
+        <strong>Deny</strong>, and a countdown. No answer in time means deny.
+      </p>
+    </section>
+
+    <section id="g-statuses">
+      <h2>Statuses</h2>
+      <div class="status-list">
+        {#each statuses as [s, text]}
+          <div class="status-row"><StatusBadge status={s} /><span>{text}</span></div>
+        {/each}
+        <div class="status-row">
+          <span class="badge"><Icon kind="redacted" />Redacted</span>
+          <span>Some values in the captured content were hidden before storage (see <em>What is stored</em>).</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="g-policy">
+      <h2>Policy rules</h2>
+      <p>
+        Rules live in <code>{info.policy_path || '~/.monitor/policy.yaml'}</code>. They are checked top to bottom; the first match
+        wins, otherwise <code>default</code> applies. Changes apply within a second, no restart.
+      </p>
+      <pre>version: 1
+mode: dry-run            # or enforce
+default: allow
+rules:
+  - name: no-force-push
+    match: {'{'} server: claude-code, tool: Bash {'}'}
+    when: {'{'} arg: command, contains: "push --force" {'}'}
+    action: deny
+  - name: confirm-mail
+    match: {'{'} server: claude_ai_Gmail, tool: "send*" {'}'}
+    action: ask
+  - name: no-opus
+    match: {'{'} provider: anthropic, model: "claude-opus*" {'}'}
+    action: deny</pre>
+      <ul class="bullets">
+        <li><strong>Actions:</strong> <code>allow</code>, <code>deny</code>, <code>ask</code> (wait for your answer).</li>
+        <li>
+          <strong>Server names:</strong> Claude Code's own tools are <code>claude-code</code>, connectors
+          <code>claude_ai_&lt;Name&gt;</code>, plugins <code>plugin_&lt;plugin&gt;_&lt;server&gt;</code>; MCP servers use their config name.
+        </li>
+        <li>
+          <strong>Conditions</strong> on an argument: <code>equals</code>, <code>prefix</code>, <code>contains</code>, <code>regex</code>,
+          <code>path_under</code>, and a <code>not_</code> form of each.
+        </li>
+        <li>An invalid file at startup blocks every call until it is fixed; a broken edit later is ignored and the last good policy stays.</li>
+      </ul>
+    </section>
+
+    <section id="g-content">
+      <h2>What is stored</h2>
+      <p>
+        By default only <strong>metadata</strong> is stored: time, tool or model, status, duration, tokens and a hash of the
+        arguments. Prompts, arguments and results are not.
+      </p>
+      <p>Content capture has two switches in <code>config.yaml</code>, both off by default:</p>
+      <dl class="defs">
+        <dt><code>capture.tools</code></dt>
+        <dd>
+          Tool arguments and results: the command that ran, the file that was written, what an MCP server returned. The most
+          useful part for debugging.{#if status} On this install: <strong>{info.capture_tools ? 'on' : 'off'}</strong>.{/if}
+        </dd>
+        <dt><code>capture.prompts</code></dt>
+        <dd>
+          What people write to the model and what it answers. This is where personal data mostly is, so leave it off unless you
+          need it: what is not stored needs no redaction.{#if status} On this install: <strong>{info.capture_prompts ? 'on' : 'off'}</strong>.{/if}
+        </dd>
+      </dl>
+      <p>
+        Whatever is captured is stored after <strong>redaction</strong>: these values are replaced with a tag such as
+        <span class="red-mark">jmbg</span> before anything is written.{#if status} Requests are kept for <strong>{info.retention}</strong>.{/if}
+      </p>
+      <div class="chips-wrap">
+        {#each ['API keys and tokens', 'passwords', 'private keys', 'e-mail addresses', 'card numbers', 'IBANs', 'JMBGs', 'religion', 'health', 'ethnicity', 'sexual orientation', 'political opinion', 'union membership'] as c}
+          <span class="chip">{c}</span>
+        {/each}
+      </div>
+      <p>
+        Keys, passwords, e-mail addresses, card numbers, IBANs and JMBGs are found by their shape, in any language. The special
+        categories (religion, health…) are found by vocabulary, from <strong>language packs</strong>: plain YAML files, one per
+        language.{#if status && info.redact_categories} In use: <strong>{(info.redact_languages || []).join(', ')}</strong>.{:else if status} Special categories are off on this install.{/if}
+        Add a language by copying a built-in pack and translating the words:
+      </p>
+      <pre>monitor redact --show en > ~/.monitor/redact/de.yaml   # start from the English pack
+monitor redact --list                                  # see which packs are loaded
+monitor redact "Sie ist Jüdin und hat Diabetes"        # try it before relying on it</pre>
+      <p class="muted">
+        Names, addresses and other free text are not recognized. Redaction applies to what the monitor stores; the agent and the
+        model still receive the original request.
+      </p>
+    </section>
+
+    <section id="g-commands">
+      <h2>Commands</h2>
+      <div class="table-wrap">
+        <table class="grid">
+          <tbody>
+            {#each commands as [cmd, text, example]}
+              <tr><td class="mono cmd">{cmd}</td><td>{text}{#if example}<br /><code class="example">{example}</code>{/if}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="g-files">
+      <h2>Files and settings</h2>
+      <dl class="defs">
+        <dt>Policy</dt><dd class="mono">{info.policy_path || '~/.monitor/policy.yaml'}</dd>
+        <dt>Settings</dt><dd class="mono">{info.config_path || '~/.monitor/config.yaml'}</dd>
+        <dt>Database</dt><dd class="mono">{info.db_path || '~/.monitor/monitor.db'}</dd>
+        <dt>Remote servers</dt><dd class="mono">{info.servers_path || '~/.monitor/servers.yaml'}</dd>
+      </dl>
+      <pre># config.yaml, every key optional
+capture:
+  tools: false                # store tool arguments and results, redacted
+  prompts: false              # store prompts and model output, redacted
+  sensitive_categories: true  # also redact religion, health, ...
+  languages: [en, sr]         # language packs to use (default: all)
+retention: 30d                # or 12h, off
+ask:
+  timeout: 60s
+hook:
+  ask: claude                 # or web: answer ask rules here instead of in Claude Code</pre>
+      <p class="muted">Settings are read at startup: restart <code>monitor serve</code> after a change. The policy reloads by itself.</p>
+    </section>
+
+    <section id="g-limits">
+      <h2>Good to know</h2>
+      <ul class="bullets">
+        <li>The monitor protects against an agent's <strong>mistakes</strong>, not against one that sets out to get around it: an agent with a shell runs as you and could change the policy.</li>
+        <li>If the Claude Code hook itself crashes, Claude Code lets the call through. An invalid policy is still answered with a deny.</li>
+        <li>Claude Desktop cannot send its model calls through the monitor, so only its MCP layer is visible.</li>
+        <li>Data stays on this machine (apart from OpenTelemetry export, if you set one up, which never includes content). The UI and API accept local requests only.</li>
+      </ul>
+    </section>
+  </div>
+</div>

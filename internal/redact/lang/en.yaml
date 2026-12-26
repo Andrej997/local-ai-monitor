@@ -1,0 +1,117 @@
+# Copyright (c) 2026 Andrej Kaločanj Mohači
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# English vocabulary for special categories of personal data (GDPR art. 9).
+#
+# A language pack is plain data. To add a language or change a built-in one:
+#   monitor redact --show en > ~/.monitor/redact/<code>.yaml   # then edit it
+#   monitor redact --list                                     # is it loaded?
+#   monitor redact "a sentence in that language"              # does it work?
+# The format is described in internal/redact/lang/README.md.
+language: en
+name: English
+
+categories:
+  religion:
+    words:
+      - catholic\pL*
+      - orthodox\pL*
+      - muslim\pL*
+      - islam\pL*
+      - jewish
+      - jews?
+      - judais\pL*
+      - christian\pL*
+      - protestant\pL*
+      - evangelic\pL*
+      - buddhis\pL*
+      - hindu\pL*
+      - atheis\pL*
+      - agnosti\pL*
+      - jehovah\pL*
+      - adventist\pL*
+      - mormon\pL*
+      - sikh\pL*
+      - scientolog\pL*
+      - believer\pL*
+  health:
+    words:
+      - diabet\pL*
+      - cancer\pL*
+      - tumou?r\pL*
+      - leukaemi\pL*
+      - leukemi\pL*
+      - depressi\pL*
+      - depressed
+      - anxiet\pL*
+      - schizophren\pL*
+      - bipolar\pL*
+      - epilep\pL*
+      - autis\pL*
+      - asthma\pL*
+      - pregnan\pL*
+      - abortion\pL*
+      - chemotherap\pL*
+      - dialys\pL*
+      - hepatitis
+      - tubercul\pL*
+      - alcoholi[cs]\pL*
+      - addict\pL*
+      - dementi\pL*
+      - alzheimer\pL*
+      - parkinson\pL*
+      - disabilit\pL*
+      - sclerosis
+      - psychiatr\pL*
+      - diagnosed
+      - ptsd
+      - adhd
+    case_words: [AIDS, HIV]   # lowercase "aids" is an ordinary verb
+  orientation:
+    words:
+      - gays?
+      - lesbian\pL*
+      - homosexual\pL*
+      - bisexual\pL*
+      - heterosexual\pL*
+      - transgender\pL*
+      - transsexual\pL*
+      - queer
+      - lgbt\pL*
+      - asexual\pL*
+
+phrases:
+  - kind: ethnicity
+    triggers: [ethnic, nationalit]
+    pattern: '(?i)(?:ethnicity|nationality|ethnic\s+origin)["'']?\s*(?:[:=]|is)?\s*["'']?([\pL\-]{2,})'
+  - kind: political
+    triggers: [vot]
+    pattern: '(?i)\b(?:voted|vote|voting)\s+for\s+([\pL\-]{2,}(?:\s+[\pL\-]{2,})?)'
+  - kind: political
+    triggers: [" party"]
+    pattern: '(?i)\bmember\s+of\s+(?:the\s+)?([\pL\-]{2,}(?:\s+[\pL\-]{2,})?)\s+party\b'
+  - kind: political
+    triggers: [politic]
+    pattern: '(?i)\bpolitical\s+(?:views?|affiliation|opinions?)\s*(?:[:=]|is|are)?\s*([\pL\-]{2,}(?:\s+[\pL\-]{2,})?)'
+  - kind: union
+    triggers: [union]
+    pattern: '(?i)\b(union\s+member(?:ship)?|member\s+of\s+(?:a|the)\s+(?:trade\s+)?union)\b'
+
+# Field names whose value is redacted whole ({"religion": "..."}).
+keys:
+  - religion
+  - religious[_\-]?affiliation
+  - faith
+  - ethnicity
+  - ethnic[_\-]?origin
+  - nationality
+  - race
+  - health
+  - health[_\-]?condition
+  - medical[_\-]?condition
+  - diagnosis
+  - disability
+  - sexual[_\-]?orientation
+  - orientation
+  - political[_\-]?(?:party|affiliation|views?)
+  - union[_\-]?member(?:ship)?

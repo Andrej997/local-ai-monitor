@@ -1,0 +1,178 @@
+# Copyright (c) 2026 Andrej Kaločanj Mohači
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Serbian vocabulary (Latin and Cyrillic) for special categories of personal
+# data (GDPR art. 9). Words are matched after folding: lowercase, Cyrillic
+# transliterated by `fold` below, diacritics removed (š→s, č/ć→c, ž→z).
+language: sr
+name: Srpski
+
+# Applied to each lowercased word before the words below are matched.
+fold:
+  а: a
+  б: b
+  в: v
+  г: g
+  д: d
+  ђ: dj
+  е: e
+  ж: z
+  з: z
+  и: i
+  ј: j
+  к: k
+  л: l
+  љ: lj
+  м: m
+  н: n
+  њ: nj
+  о: o
+  п: p
+  р: r
+  с: s
+  т: t
+  ћ: c
+  у: u
+  ф: f
+  х: h
+  ц: c
+  ч: c
+  џ: dz
+  ш: s
+  đ: dj
+
+# {S} is a noun ending (case and number).
+define:
+  S: '(?:a|e|i|u|o|om|em|ima|ama)?'
+
+categories:
+  religion:
+    words:
+      - katoli[kc]\pL*
+      - pravoslav\pL*
+      - musliman\pL*
+      - islam\pL*
+      - jevrej\pL*
+      - judaiz\pL*
+      - hriscan\pL*
+      - protestant\pL*
+      - evangelik\pL*
+      - budist\pL*
+      - hindu\pL*
+      - ateist\pL*
+      - agnosti\pL*
+      - jehov\pL*
+      - adventist\pL*
+      - mormon\pL*
+      - sajentolog\pL*
+      - vernik{S}
+      - vernic{S}
+  health:
+    words:
+      - dijabet\pL*
+      - karcinom\pL*
+      - tumor\pL*
+      - leukemi\pL*
+      - depresij\pL*
+      - depresiv\pL*
+      - anksioz\pL*
+      - sizofren\pL*
+      - bipolar\pL*
+      - epilep\pL*
+      - autiz\pL*
+      - autist\pL*
+      - astm\pL*
+      - trudn\pL*
+      - abortus\pL*
+      - hemoterap\pL*
+      - dijaliz\pL*
+      - hepatit\pL*
+      - tuberkuloz\pL*
+      - alkoholi[cz]\pL*
+      - narkoman\pL*
+      - demencij\pL*
+      - alchajmer\pL*
+      - parkinson\pL*
+      - invaliditet\pL*
+      - skleroz\pL*
+      - psihijatr\pL*
+      - dijagnoz\pL*
+      - sida
+      - ptsp
+  # Nouns only: the adjective is also the language ("srpski") and the
+  # country ("Hrvatska"), which say nothing about a person.
+  ethnicity:
+    words:
+      - srbin{S}
+      - srb(?:i|a|ima)
+      - srpkinj{S}
+      - hrvat{S}
+      - hrvatic{S}
+      - bosnjak{S}
+      - bosnjac(?:i|ima)
+      - bosnjakinj{S}
+      - madjar{S}
+      - madjaric{S}
+      - albanac
+      - albanc{S}
+      - albank{S}
+      - slovak{S}
+      - slovakinj{S}
+      - rumun{S}
+      - rumunk{S}
+      - rusin{S}
+      - bugar{S}
+      - bugark{S}
+      - crnogorac
+      - crnogorc{S}
+      - crnogork{S}
+      - makedonac
+      - makedonc{S}
+      - makedonk{S}
+      - slovenac
+      - slovenc{S}
+      - slovenk{S}
+      - rom(?:i|a|ima)
+      - romkinj{S}
+      - cigan{S}
+      - ciganin{S}
+      - cigank{S}
+      - jugosloven{S}
+      - jugoslovenk{S}
+  orientation:
+    words:
+      - gej{S}
+      - gejev\pL*
+      - gejk{S}
+      - lezbejk\pL*
+      - lezbijk\pL*
+      - homoseksual\pL*
+      - biseksual\pL*
+      - heteroseksual\pL*
+      - transrod\pL*
+      - transeksual\pL*
+      - aseksual\pL*
+
+# Phrases run on the original text, so they spell out diacritics ([cč]).
+phrases:
+  - kind: ethnicity
+    triggers: [nacional, etni, национал]
+    pattern: '(?i)(?:nacionalnost(?:i)?|po\s+nacionalnosti(?:\s+sam)?|etni[čc]k[aeo]\s+pripadnost(?:i)?|национални?ост(?:и)?)["'']?\s*(?:[:=]|je)?\s*["'']?([\pL\-]{2,})'
+  - kind: political
+    triggers: [glas]
+    pattern: '(?i)glas(?:am|ao|ala|ali|a[cć]u|ati|ovao|ovala|ovati)\s+(?:(?:sam|si|je|smo|ste|su|[cć]u|bih|ih)\s+)?za\s+([\pL\-]{2,}(?:\s+[\pL\-]{2,})?)'
+  - kind: political
+    triggers: [stranke, partije, pokreta]
+    pattern: '(?i)(?:^|[^\pL])[cč]lan(?:ica)?\s+(?:(?:sam|si|je|smo|ste|su)\s+)?(?:stranke|partije|pokreta)\s+([\pL\-]{2,}(?:\s+[\pL\-]{2,})?)'
+  - kind: political
+    triggers: [politi]
+    pattern: '(?i)politi[čc]k[aeoi]\s+(?:opredeljen[a-zA-Z]*|ubedjenj[a-z]*|ube[đd]enj[a-z]*)\s*(?:[:=]|je)?\s*([\pL\-]{2,}(?:\s+[\pL\-]{2,})?)'
+  - kind: union
+    triggers: [sindikat]
+    pattern: '(?i)(?:^|[^\pL])([cč]lan(?:ica)?\s+(?:(?:sam|si|je|smo|ste|su)\s+)?sindikata)(?:[^\pL]|$)'
+
+keys:
+  - veroispovest
+  - vera
+  - nacionalnost
+  - dijagnoza

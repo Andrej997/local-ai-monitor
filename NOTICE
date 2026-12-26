@@ -1,0 +1,18 @@
+local-ai-monitor
+Copyright (c) 2026 Andrej Kaločanj Mohači
+
+This product is licensed under the GNU Affero General Public License v3.0 (AGPLv3).
+See the LICENSE file in the root directory for the full license text.
+
+TRADEMARK NOTICE
+----------------
+The name "local-ai-monitor" and its logo are not licensed under the AGPLv3.
+The license grants rights to the source code only, not to use the name or
+logo to endorse or promote derived products or services without prior
+written permission.
+
+THIRD-PARTY SOFTWARE
+--------------------
+local-ai-monitor includes third-party Go modules and, in the embedded web UI,
+JavaScript packages, each under its own license (MIT, BSD-3-Clause, Apache-2.0).
+Their license texts are listed in THIRD_PARTY_LICENSES.md.

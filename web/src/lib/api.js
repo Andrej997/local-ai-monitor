@@ -1,0 +1,137 @@
+// Copyright (c) 2026 Andrej Kaločanj Mohači
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Small client for the monitor's API. Everything is GET except deciding a
+// call that awaits approval, which needs the token from /api/v1/status.
+
+let token = '';
+export function setToken(t) {
+  token = t || '';
+}
+
+// Static install information from /api/v1/status (set by the header).
+let info = {};
+export function setInfo(i) {
+  info = i || {};
+}
+export function infoOf() {
+  return info;
+}
+
+export async function post(path, body) {
+  const res = await fetch(new URL('/api/v1/' + path, location.origin), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Monitor-Token': token },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `${res.status} ${res.statusText}`);
+  return data;
+}
+
+// pretty formats captured content: JSON is indented, other text is kept.
+export function pretty(s) {
+  if (!s) return '';
+  try {
+    return JSON.stringify(JSON.parse(s), null, 2);
+  } catch {
+    return s;
+  }
+}
+
+export async function get(path, params = {}) {
+  const url = new URL('/api/v1/' + path, location.origin);
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
+  }
+  const res = await fetch(url);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `${res.status} ${res.statusText}`);
+  }
+  return res.json();
+}
+
+// stream calls onSpan for each new request and onState('open' | 'reconnecting').
+// It returns a function that closes the stream.
+export function stream(params, onSpan, onState) {
+  const url = new URL('/api/v1/stream', location.origin);
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
+  }
+  const es = new EventSource(url);
+  es.addEventListener('span', (e) => onSpan(JSON.parse(e.data)));
+  es.onopen = () => onState('open');
+  es.onerror = () => onState('reconnecting');
+  return () => es.close();
+}
+
+const plain = new Intl.NumberFormat(undefined);
+const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
+
+export function fmtCount(n) {
+  if (n === undefined || n === null) return '–';
+  return n >= 10000 ? compact.format(n) : plain.format(n);
+}
+
+export function fmtMs(ms) {
+  if (ms === undefined || ms === null) return '–';
+  // A no-break space keeps the number and its unit on one line.
+  if (ms < 1) return '<1\u00a0ms';
+  if (ms < 1000) return `${Math.round(ms)}\u00a0ms`;
+  return `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}\u00a0s`;
+}
+
+export function fmtTime(t) {
+  const d = new Date(t);
+  const now = new Date();
+  const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  if (d.toDateString() === now.toDateString()) return time;
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + time;
+}
+
+export function ago(t) {
+  const s = Math.max(0, (Date.now() - new Date(t).getTime()) / 1000);
+  if (s < 10) return 'just now';
+  if (s < 60) return `${Math.floor(s)} s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+export function fmtTokens(n) {
+  if (!n) return '0';
+  return n >= 1000 ? compact.format(n) : plain.format(n);
+}
+
+// Short label for what a span targets: tool, resource, model or method.
+export function targetOf(s) {
+  return s.tool || s.resource || s.model || '';
+}
+
+// shownStatus: a call handed to Claude Code's own prompt that never
+// reported a result did not run.
+export function shownStatus(s) {
+  return s.attrs?.approval === 'asked_in_claude' ? 'not-run' : s.status;
+}
+
+// redactionsOf counts the "[REDACTED:kind]" marks per kind in captured texts.
+export function redactionsOf(...texts) {
+  const by = {};
+  for (const t of texts) {
+    for (const m of (t || '').matchAll(/\[REDACTED:([a-z-]+)\]/g)) by[m[1]] = (by[m[1]] || 0) + 1;
+  }
+  return by;
+}
+
+export function isLLM(s) {
+  return s.kind?.startsWith('llm.');
+}
+
+export function toolCallsOf(s) {
+  try {
+    return JSON.parse(s.attrs?.tool_calls ?? '[]');
+  } catch {
+    return [];
+  }
+}

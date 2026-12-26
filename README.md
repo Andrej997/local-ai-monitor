@@ -1,0 +1,352 @@
+# local-ai-monitor
+
+See and control what AI agents do through MCP servers and LLM APIs. `local-ai-monitor` (command: `monitor`) sits between an MCP client (Claude Desktop, Claude Code, Cursor…) and each MCP server, and optionally between an agent and its LLM provider. It records every request, blocks what your policy forbids before it reaches the server or provider, and ties the LLM calls and tool calls of one agent task into a request path.
+
+> Status: milestone **M7**: stdio wrapper, MCP HTTP proxy, LLM proxy (Anthropic, OpenAI), request-path correlation, `install`/`uninstall`, policy engine with `allow` / `deny` / `ask`, local event store with retention, optional content capture with redaction, OTLP export, web UI, `monitor tail`, public extension API (`pkg/ext`), Claude Code hook for every tool call.
+
+## Build
+
+```sh
+make build      # = go build -o bin/monitor ./cmd/monitor (UI already embedded)
+make ui         # rebuild the UI from web/ (needs Node), then the binary
+make test
+```
+
+## Set up in one command
+
+```sh
+monitor install --dry-run   # show what would change
+monitor install             # wrap every stdio MCP server
+monitor uninstall           # put everything back
+```
+
+`install` finds the configs of Claude Desktop, Claude Code (user and per-project servers in `~/.claude.json`) and Cursor (`~/.cursor/mcp.json`). For any other `mcp.json`-style file, such as a project's `.mcp.json`, use `--file PATH`. Only the server entries change: other keys, their order and their values stay as they were. Before each write, the original file is copied to `~/.monitor/backups/`. Running `install` twice changes nothing the second time. Restart the client afterwards.
+
+### Remote (HTTP) servers
+
+```sh
+monitor install --remote    # also route remote servers through the proxy
+monitor serve               # must keep running: http://127.0.0.1:8787/mcp/<name>
+```
+
+With `--remote`, a remote entry's `url` is pointed at the local proxy, and the real URL goes into `~/.monitor/servers.yaml`. Headers such as `Authorization` stay in the client config, and the client keeps sending them; the proxy passes them through.
+
+The proxy has these limits:
+- **Loopback only.** It listens only on a loopback address. Requests whose `Host` or `Origin` is not local are rejected, which blocks DNS rebinding from web pages.
+- **Streamable HTTP only.** It speaks the Streamable HTTP transport, with JSON and SSE responses. Legacy SSE servers are skipped.
+- **No OAuth sign-in through the proxy yet.** Remote servers that need it may not work: the client's OAuth discovery would hit the proxy instead of the real server. That is why `--remote` is opt-in.
+
+## Use with an MCP client by hand
+
+Put `monitor wrap --` in front of the server's command. For example, in Claude Desktop's `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "/absolute/path/to/monitor",
+      "args": ["wrap", "--name", "filesystem", "--",
+               "npx", "-y", "@modelcontextprotocol/server-filesystem", "/Users/me/projects"]
+    }
+  }
+}
+```
+
+`--name` is the server name that policy rules match on. Without it, the name is derived from the command (`server-filesystem` here).
+
+## Policy
+
+```sh
+monitor policy init      # writes ~/.monitor/policy.yaml in dry-run mode
+monitor policy check     # validates it
+monitor policy test --server filesystem --tool write_file --args '{"path":"/etc/hosts"}'
+```
+
+```yaml
+version: 1
+mode: enforce          # or dry-run: record what would be blocked, block nothing
+default: allow
+rules:                 # first match wins
+  - name: no-shell
+    match: { tool: "*shell*" }
+    action: deny
+  - name: writes-only-in-projects
+    match: { server: filesystem, tool: write_file }
+    when: { arg: path, not_path_under: "~/projects" }
+    action: deny
+```
+
+The policy works like this:
+
+- **Changes apply within a second.** No restart is needed.
+- **An edit that breaks the file is ignored** and the previous policy stays in effect. If the file is invalid at startup, every call is blocked until you fix it (fail-closed).
+- **Blocked tool calls are not sent to the server.** The agent gets a tool error that names the rule, so the model can adapt.
+- **Tools that are always denied are hidden** from `tools/list`.
+- **`path_under` / `not_path_under` clean `..` before comparing.** On macOS and Windows they also ignore case. Relative paths count as suspicious: deny rules apply to them, allow rules don't.
+- **Condition operators:** `equals`, `prefix`, `contains`, `regex`, `path_under`, plus a `not_` form of each.
+
+### Ask before running
+
+`action: ask` holds a call until you allow or deny it in the web UI:
+
+```yaml
+  - name: confirm-moves
+    match: { server: filesystem, tool: move_file }
+    action: ask
+  - name: confirm-opus
+    match: { provider: anthropic, model: "claude-opus*" }
+    action: ask
+```
+
+- The request appears at the top of every view of the web UI, with the arguments (secrets redacted) and a countdown. **Allow once** sends it on; **Deny** answers the agent with a tool error (MCP) or HTTP 403 (LLM). A desktop notification announces it (macOS, Linux with `notify-send`; `ask.notify: false` turns it off).
+- **It fails closed.** No answer within 60 s (`ask.timeout`), no `monitor serve` running, or no database means deny, with a message that says why.
+- Other calls keep flowing while one waits. If the client cancels the request, the wait ends and nothing is sent.
+- The arguments shown for a decision are deleted once it is made; with capture off, nothing of them is kept.
+- In `dry-run` mode an ask rule is only recorded.
+- Limitation: ask protects against an agent's mistakes, not against an agent that sets out to get around it. An agent with a shell runs as your user and could edit the policy or call the local API itself. The decision endpoint needs a per-process token, a JSON body and a local `Origin`, which stops web pages, not local programs.
+
+## Every Claude Code tool call (hook)
+
+`monitor install` routes MCP servers listed in config files. Claude Code also gets tools from claude.ai connectors, plugins and itself (Bash, Write, Edit, WebFetch…), which no config file lists. The hook covers all of them:
+
+```sh
+monitor hook install      # adds PreToolUse / PostToolUse / PostToolUseFailure to ~/.claude/settings.json
+monitor hook uninstall
+```
+
+- Claude Code runs `monitor hook pre` before each tool call. A `deny` rule blocks it, and Claude sees the reason. An `ask` rule shows Claude Code's own confirmation prompt; with `hook: { ask: web }` in `config.yaml` it waits in the web UI instead.
+- Built-in tools are on server `claude-code`, connectors on `claude_ai_<Name>`, plugin servers on `plugin_<plugin>_<server>`:
+
+  ```yaml
+    - name: no-force-push
+      match: { server: claude-code, tool: Bash }
+      when: { arg: command, contains: "push --force" }
+      action: deny
+    - name: confirm-mail
+      match: { server: claude_ai_Gmail, tool: "send*" }
+      action: ask
+  ```
+- An allowed call prints nothing, so Claude Code's own permission prompts still apply. The hook never says "allow".
+- Each call is recorded, and with content capture its arguments and result too (redacted). When the LLM calls also go through `monitor serve`, each tool call joins the LLM call that asked for it exactly, by its `tool_use` id.
+- No `monitor serve` is needed for deny rules.
+- Limitations:
+  - A hook that crashes lets the call through, because Claude Code treats hook errors as non-blocking. An invalid policy is still answered with an explicit deny.
+  - In `claude -p`, an `ask` has nobody to answer, so Claude Code refuses the call.
+  - A stdio MCP server that is also wrapped (`monitor install`) is recorded twice.
+
+## LLM calls and request paths
+
+`monitor serve` is also a proxy for the Anthropic and OpenAI APIs. Point the agent at it:
+
+```sh
+eval "$(monitor env)"   # sets ANTHROPIC_BASE_URL and OPENAI_BASE_URL for this shell
+claude                  # or any agent/SDK started from this shell
+```
+
+- Calls are forwarded unchanged and streamed chunk by chunk. API keys pass through and are never stored, only a short hash of the key.
+- Each call is recorded with provider, model, token counts (input / cached / output), stop reason and the tool calls the model asked for. Prompts and responses are stored only with content capture on (see below).
+- **Policy:** rules with `match: { provider: …, model: … }` block LLM calls. A blocked call gets HTTP 403 in the provider's own error format, so the SDK shows the message. `default:` applies to LLM calls too. Try a rule with `monitor policy test --provider anthropic --model claude-opus-4-1`.
+- **Request paths:** a request that answers a model's tool calls (`tool_result`, `role: tool`, `function_call_output`, `previous_response_id`) continues the trace of the call that asked for them; a new prompt starts a new trace. MCP `tools/call` requests are attached to the LLM call that asked for them by tool name (also `mcp__<server>__<tool>`) and argument hash. An `X-Monitor-Trace` or W3C `traceparent` header (or `_meta.traceparent` in an MCP call) sets the trace explicitly.
+- Other OpenAI-compatible APIs (Ollama, vLLM…): `monitor serve --openai-upstream http://localhost:11434`.
+- Claude Desktop does not let you change its LLM endpoint, so only its MCP layer is visible: its sessions appear as MCP-only paths.
+
+## Web UI
+
+```sh
+monitor serve --open    # http://127.0.0.1:8787/
+```
+
+The UI is embedded in the binary. It has four views and a built-in **Guide** (what the tool is for, how to connect an agent, what each status means):
+- **Live:** requests as they happen (MCP and LLM), streamed over SSE, with search and filters for layer, server and status. Click a row for details. Tiles show the totals for the last 24 h.
+- **Request paths:** one agent task per entry. A waterfall shows each LLM call, the MCP calls it led to (blocked ones marked), and tools the client ran itself, with timing and tokens.
+- **Tools:** every MCP server and its tools, with what the policy does to each one (allowed / depends on arguments / blocked and hidden / would block) and the rules involved. It also shows call, block and error counts.
+- **Policy:** the active rules in order, with their hit counts (asked / allowed for ask rules), plus a warning when the mode is dry-run or the file is invalid. It refreshes as you edit the file.
+
+Calls waiting for approval appear above every view. Like the proxy, the API accepts only local requests. The UI is served with a strict Content-Security-Policy.
+
+UI development: `make dev` (Vite with hot reload; the API goes to a running `monitor serve`).
+
+The API under `/api/v1/` is GET only, except the decision on a call that awaits approval (see *Ask before running*).
+
+## Watch from the terminal
+
+```sh
+monitor tail -f            # live
+monitor tail --blocked     # blocked and would-block only
+monitor tail --json
+```
+
+## What is stored, and for how long
+
+By default only metadata and a hash of the arguments are stored, in `~/.monitor/monitor.db` (SQLite). Prompts, tool arguments and results are not.
+
+**Content capture** is opt-in, with two switches (flag > environment > `~/.monitor/config.yaml`):
+
+| What | config.yaml | Flag / environment |
+|---|---|---|
+| Tool arguments and results, resource contents (MCP and Claude Code tools) | `capture: { tools: true }` | `--capture-tools`, `MONITOR_CAPTURE_TOOLS` |
+| The new messages of each LLM call (not the whole resent history) and the model's output | `capture: { prompts: true }` | `--capture-prompts`, `MONITOR_CAPTURE_PROMPTS` |
+
+Personal data is mostly in what people write to the model, so `prompts` is a separate switch: leave it off unless you need it, and that part needs no redaction at all. The old `capture.content` / `--capture-content` / `MONITOR_CAPTURE_CONTENT` still work and mean `tools`. Captured content is shown in the request details in the UI.
+
+- **Redaction is always on.** API keys and tokens (Anthropic, OpenAI, GitHub, AWS, Slack, Google, Stripe, JWT, Bearer), private keys, passwords in URLs, values under keys such as `password`, `api_key`, `token` or `authorization`, e-mail addresses, card numbers (in card groups such as `1234 5678 9012 3456` or next to a word like "card"/"kartica"; a bare run of digits must pass the Luhn check), IBANs (mod 97) and JMBGs (checksum) are replaced with `[REDACTED:kind]` before anything is written. Images and other base64 data are dropped.
+- **Special categories of personal data** (GDPR art. 9) are redacted too: religion, health, ethnic origin, sexual orientation, political opinion (a vote, a party), trade-union membership, and values under keys such as `religion`, `diagnosis` or `nationality`. "Ja sam katolik" is stored as "Ja sam [REDACTED:religion]". They have no shape, so they are found by vocabulary, and the vocabulary is data, not code: **language packs**, one YAML file per language. English and Serbian (Latin and Cyrillic) are built in; add a language without touching code:
+
+  ```sh
+  monitor redact --show en > ~/.monitor/redact/de.yaml   # copy a built-in pack, translate the words
+  monitor redact --list                                  # which packs are loaded
+  monitor redact "Sie ist Jüdin und hat Diabetes"        # try it
+  ```
+
+  `capture.languages: [en, sr]` (or `MONITOR_REDACT_LANGUAGES=en,sr`) limits the packs in use; by default all are. The format is in [`internal/redact/lang/README.md`](internal/redact/lang/README.md). A word list misses paraphrase and now and then hides a neutral word ("bipolar transistor"). On by default; `capture: { sensitive_categories: false }` or `MONITOR_REDACT_CATEGORIES=false` turns it off. Names are not recognized.
+- Each field is limited to 64 KB (`capture.max_bytes`).
+- `monitor wrap` and the Claude Code hook run as separate processes, so set `capture.tools` in `config.yaml` (or the environment) for their content; flags on `serve` cover only the LLM proxy and remote MCP servers.
+- The header of the UI says whether content is being stored.
+
+**Retention:** requests older than 30 days are deleted (with their content), at startup of `monitor serve` and then every hour. Change it with `--retention 7d`, `MONITOR_RETENTION` or `retention:` in `config.yaml`; `off` keeps everything. `monitor prune [--older-than 7d]` deletes now.
+
+## Export to OpenTelemetry
+
+```sh
+monitor serve --otlp-endpoint http://localhost:4318 [--otlp-header "x-api-key=…"]
+```
+
+Spans go to any OTLP/HTTP collector (Jaeger, Grafana Tempo, Honeycomb, Langfuse…) as one trace per agent task, with OpenTelemetry GenAI attributes (`gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.tool.name`, `gen_ai.tool.call.id`…) and `monitor.*` attributes for policy and approvals. Blocked calls have error status. Only spans recorded after the export is turned on are sent; a span waits about 5 s so it is linked to its trace first. **Captured content is never exported.**
+
+## Settings file
+
+`~/.monitor/config.yaml` (or `$MONITOR_CONFIG`), every key optional:
+
+```yaml
+capture:
+  tools: false         # store tool arguments and results, redacted
+  prompts: false       # store LLM prompts and model output, redacted
+  max_bytes: 65536     # per field
+  sensitive_categories: true  # also redact religion, health, ethnicity, ...
+  languages: [en, sr]  # language packs for that (default: all)
+retention: 30d         # or 12h, off
+otlp:
+  endpoint: http://localhost:4318
+  headers: { x-api-key: "..." }
+ask:
+  timeout: 60s         # 5s to 10m
+  notify: true         # desktop notification
+```
+
+## Environment
+
+| Variable | Default |
+|---|---|
+| `MONITOR_HOME` | `~/.monitor` |
+| `MONITOR_POLICY` | `$MONITOR_HOME/policy.yaml` |
+| `MONITOR_DB` | `$MONITOR_HOME/monitor.db` |
+| `MONITOR_SERVERS` | `$MONITOR_HOME/servers.yaml` |
+| `MONITOR_ANTHROPIC_UPSTREAM` | `https://api.anthropic.com` |
+| `MONITOR_OPENAI_UPSTREAM` | `https://api.openai.com` |
+| `MONITOR_CONFIG` | `$MONITOR_HOME/config.yaml` |
+| `MONITOR_CAPTURE_TOOLS` | `false` |
+| `MONITOR_CAPTURE_PROMPTS` | `false` |
+| `MONITOR_REDACT_CATEGORIES` | `true` |
+| `MONITOR_REDACT_LANGUAGES` | all packs |
+| `MONITOR_RETENTION` | `30d` |
+| `MONITOR_OTLP_ENDPOINT` | (no export) |
+| `MONITOR_ASK_TIMEOUT` | `60s` |
+
+## Design decisions
+
+### Shape
+
+- **One binary, local first.** Everything is one Go binary with subcommands; it runs on the developer's machine, with no account and no login. The first user is a single developer with Claude Desktop, Claude Code or Cursor. Features such as authentication or shared state can be added through `pkg/ext` without changing this module. Every span already carries `tenant_id` (always `default`), so a multi-tenant store needs no migration later.
+- **MCP first.** Claude Desktop cannot point its LLM calls at another URL, but its MCP servers can be wrapped. So the MCP layer works on its own, for every client, and the LLM proxy adds the model side where the client allows it (Claude Code, SDKs, your own agents).
+- **No daemon on the request path.** `monitor wrap` and the Claude Code hook load the policy and decide by themselves, and write spans straight to SQLite (WAL, busy timeout; many processes write at once). `monitor serve` is the UI, the HTTP proxies and background jobs (linking, retention, OTLP), and it reads the same database. Blocking never depends on the UI running.
+
+```
+ Agent / SDK ─HTTP──▶  LLM proxy (serve)      ──▶ Anthropic, OpenAI
+ MCP client ──HTTP──▶  MCP HTTP proxy (serve) ──▶ remote MCP servers
+ MCP client ──stdio─▶  monitor wrap           ──▶ local MCP servers
+ Claude Code ──hook─▶  monitor hook pre|post     (every tool call)
+                          │ policy in memory, decided inline
+                          ▼ spans: async, bounded, never block a request
+                       SQLite  ──▶  linker · retention · OTLP export
+                          ▼
+                       API + web UI on 127.0.0.1 (monitor serve)
+```
+
+### Policy and blocking
+
+- Blocking happens where the call is about to run: an MCP `tools/call` gets a tool result with `isError: true` that names the rule (the model reads it and adapts instead of retrying), a `resources/read` gets a JSON-RPC error, an LLM request gets HTTP 403 in the provider's own error format, a Claude Code tool call gets a hook `deny`. A `tool_use` inside a streamed model response is not cut: that is fragile, and blocking where the tool runs has the same effect.
+- Rules are plain YAML, first match wins; a richer language (Rego, CEL) is left to extensions. Evaluation is in memory with no I/O.
+- **Fail closed.** A policy file that is invalid at start blocks every call with a message saying what is wrong; an invalid edit later keeps the previous rules. A policy extension that panics, times out (2 s) or returns an unknown action denies. Every block is recorded, even when ordinary spans are dropped under load.
+- A tool is hidden from `tools/list` only if *every* call to it would be blocked, whatever the arguments. A JSON-RPC batch with one blocked call is refused whole.
+- `path_under` cleans `..`, ignores case on macOS and Windows, and treats relative paths as suspicious (deny rules apply, allow rules do not). It does not resolve symlinks: only the server could.
+- **`ask`** holds the call in the process that has it and records the request in the shared database; `serve` shows it and writes the decision. No answer in time, `serve` not running (heartbeat older than 10 s) or no database means **deny**. Arguments shown for approval are redacted and deleted once decided. `ask` protects against an agent's mistakes, not against an agent that sets out to get around it: an agent with a shell runs as the same user.
+- The Claude Code hook never answers `allow`, because that would skip Claude Code's own permission prompts; silence means the normal flow. A broken policy gets an explicit `deny`, since any other hook failure lets the call through.
+
+### Recording
+
+- **Metadata by default, content opt-in.** Without capture only metadata and a hash of the arguments are stored; the hash is enough for correlation. Content (tools and prompts are separate switches) is stored only after redaction, and never exported over OTLP or to audit sinks.
+- **Correlation, most reliable first:** an explicit header (`traceparent`, `X-Monitor-Trace`); for LLM calls, a request that answers a `tool_use` continues the trace of the call that asked for it, and each new prompt starts a new trace (one trace = one agent task); MCP calls written by other processes are linked afterwards by the linker in `serve`, by exact `tool_use_id` when known (the hook), otherwise by the same argument hash and a compatible tool name. Explicit links are never changed.
+- The LLM parser sees each streamed chunk before the client does, without delaying it, so tool ids are known before the agent can answer them. Cost in dollars is not computed (prices change; a wrong amount is worse than none); tokens are recorded.
+- Telemetry goes through a bounded buffer: the request path adds well under a millisecond and never waits on the disk.
+
+### Local API and UI
+
+- The UI, API and HTTP proxies listen on loopback only, and refuse any request whose `Host` or `Origin` is not local (DNS rebinding).
+- The API is read-only (GET). The one exception is an approval decision, which needs the per-run token (only readable by the UI), a JSON body and a local `Origin`. That stops web pages, not local programs. Rules are edited in `policy.yaml`, not in the UI, until there is authentication.
+- `monitor install` changes only the server entries of a client config and copies every other byte as it was (key order, large numbers), keeps a backup (mode 0600) and writes atomically. Uninstall needs no saved state: the original command is kept after `--`.
+
+### Known limitations
+
+- Remote MCP servers that use OAuth may not work through the proxy (the client's OAuth discovery would reach localhost), which is why `--remote` is opt-in. The legacy SSE transport is not supported, nor is Gemini.
+- Subagents (Claude Code `Task`) start their own conversation, so they show up as separate request paths.
+- A stdio server that is wrapped *and* seen by the hook is recorded twice. If the hook process crashes, the call goes through.
+- Special categories are found by vocabulary: paraphrase is missed, names are not recognized.
+
+### Open questions
+
+- The Go module path becomes `github.com/<org>/local-ai-monitor` once the repository exists; the command stays `monitor`.
+- Remembered approvals ("allow for this session") and approving from the terminal: left out on purpose for now, so every approval is a deliberate click.
+
+## Extending
+
+`pkg/ext` is the public extension API and `pkg/app` the entry point. Another Go module can build its own binary with extensions for authentication, authorization, a final policy decision, shared state, audit sinks and extra subcommands:
+
+```go
+func main() {
+	os.Exit(app.Main(os.Args[1:], ext.Set{Name: "my-monitor", Audit: []ext.AuditSink{mySink}}))
+}
+```
+
+Blocking stays in this module: a policy extension that panics or returns an unknown action denies the call, and a failing audit sink is logged without stopping requests. `ext.APIVersion` changes on any incompatible change; `pkg/ext/exttest` has conformance tests for implementations.
+
+## Layout
+
+```
+cmd/monitor/            single binary, subcommands
+pkg/ext/                public extension API (interfaces and their defaults)
+pkg/app/                public entry point: app.Main(args, ext.Set)
+internal/bridge/        connects pkg/ext to the internals, contains extension failures
+internal/cli/           wrap, serve, install, uninstall, tail, policy, prune
+internal/api/           JSON API + SSE stream for the UI (GET only, plus approval decisions)
+internal/web/           embedded UI build (dist/ is generated from web/)
+web/                    UI source: Svelte 5 + Vite
+internal/mcp/           Session (policy + recording), stdio proxy, HTTP proxy
+internal/llm/           LLM proxy: Anthropic/OpenAI adapters, SSE tee, trace assignment
+internal/correlate/     links MCP tool calls to the LLM call that asked for them
+internal/clients/       finding and rewriting client configs, order-preserving JSON
+internal/upstream/      servers.yaml: remote route name → real URL
+internal/policy/        rules, conditions, hot reload
+internal/hook/          Claude Code PreToolUse/PostToolUse hook
+internal/approval/      action "ask": held calls, decisions, heartbeat, notifications
+internal/content/       content capture (redaction + size limit), off by default
+internal/redact/        secret and personal-data redaction (checksums, special categories)
+internal/otlp/          OTLP/HTTP JSON exporter
+internal/config/        paths and config.yaml settings
+internal/pipeline/      async, non-blocking event writer
+internal/store/sqlite/  span storage (pure Go, no cgo)
+internal/event/         span model (OpenTelemetry GenAI–style fields)
+```
+
+## License
+
+Copyright (c) 2026 Andrej Kaločanj Mohači. Licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`); see [NOTICE](NOTICE). Contributions need the [CLA](CLA.md); see [CONTRIBUTING.md](CONTRIBUTING.md). Licenses of bundled dependencies: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) (`make third-party` regenerates it).
