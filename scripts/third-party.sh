@@ -3,14 +3,20 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Writes THIRD_PARTY_LICENSES.md: the license of every Go module linked into
-# the binary and of the JavaScript packages bundled into the embedded UI.
+# the binary on any supported platform, and of the JavaScript packages
+# bundled into the embedded UI. The list is the same on every machine.
 # Run it (make third-party) after changing dependencies.
 set -eu
 cd "$(dirname "$0")/.."
 out=THIRD_PARTY_LICENSES.md
-bin=$(mktemp)
-trap 'rm -f "$bin"' EXIT
-go build -o "$bin" ./cmd/monitor
+# Modules linked into cmd/monitor on each platform we build for; some are
+# needed only on some platforms (e.g. go-isatty is not used on Linux).
+modules() {
+	for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+		GOOS=${target%/*} GOARCH=${target#*/} go list -deps \
+			-f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}' ./cmd/monitor
+	done | sort -u
+}
 {
 	echo "# Third-party licenses"
 	echo
@@ -22,7 +28,7 @@ go build -o "$bin" ./cmd/monitor
 	cat "$(go env GOROOT)/LICENSE"
 	echo '```'
 	echo
-	go version -m "$bin" | awk '$1 == "dep" { print $2, $3 }' | while read -r mod ver; do
+	modules | while read -r mod ver; do
 		dir=$(go list -m -f '{{.Dir}}' "$mod@$ver" 2>/dev/null || go list -m -f '{{.Dir}}' "$mod")
 		lic=$(ls "$dir" | grep -i -m1 -E '^(licen[cs]e|copying)' || true)
 		echo "## $mod $ver"
