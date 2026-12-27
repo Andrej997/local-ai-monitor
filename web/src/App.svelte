@@ -62,7 +62,14 @@
 </script>
 
 <header class="top">
-  <div class="brand"><span class="logo" aria-hidden="true"></span>local-ai-monitor</div>
+  <div class="brand">
+    <svg class="logo" width="26" height="26" viewBox="0 0 64 64" aria-hidden="true">
+      <rect class="logo-tile" width="64" height="64" rx="14" />
+      <rect class="logo-a" x="12" y="12" width="28" height="10" rx="5" />
+      <rect class="logo-b" x="22" y="27" width="24" height="10" rx="5" />
+      <rect class="logo-c" x="34" y="42" width="18" height="10" rx="5" />
+    </svg>local-ai-monitor
+  </div>
   <nav aria-label="Views">
     {#each tabs as t}
       <a href={'#/' + t.id} class:active={route === t.id} aria-current={route === t.id ? 'page' : undefined}>{t.label}</a>

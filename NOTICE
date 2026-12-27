@@ -6,7 +6,8 @@ See the LICENSE file in the root directory for the full license text.
 
 TRADEMARK NOTICE
 ----------------
-The name "local-ai-monitor" and its logo are not licensed under the AGPLv3.
+The name "local-ai-monitor" and its logo (the files in docs/brand/ and their
+copies in the web UI) are not licensed under the AGPLv3.
 The license grants rights to the source code only, not to use the name or
 logo to endorse or promote derived products or services without prior
 written permission.

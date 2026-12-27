@@ -1,4 +1,9 @@
-# local-ai-monitor
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
+    <img src="docs/brand/logo.svg" alt="local-ai-monitor" height="48">
+  </picture>
+</h1>
 
 **See and control what your AI agents do: every tool call and every LLM request, on your own machine.**
 

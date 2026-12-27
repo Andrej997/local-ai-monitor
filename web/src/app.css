@@ -73,11 +73,12 @@ code { background: var(--code-bg); padding: 2px 6px; border-radius: 6px; }
   -webkit-backdrop-filter: saturate(180%) blur(12px);
 }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; letter-spacing: -0.02em; }
-.logo {
-  width: 22px; height: 22px; border-radius: 7px;
-  background: var(--ink);
-  mask: radial-gradient(circle at 50% 50%, transparent 3.5px, #000 4px);
-}
+/* The mark from docs/brand: a dark tile in day mode (icon.svg), a light one at night (icon-light.svg). */
+.logo { flex: none; display: block; }
+.logo-tile { fill: light-dark(#141414, #f2f2f2); }
+.logo-a { fill: light-dark(#ffffff, #141414); }
+.logo-b { fill: light-dark(#338ced, #257de0); }
+.logo-c { fill: light-dark(#00b894, #00a888); }
 .top nav { display: flex; gap: 4px; padding: 4px; background: var(--fill); border-radius: 999px; }
 .top nav a {
   display: flex; align-items: center; height: 34px; padding: 0 16px; border-radius: 999px;
