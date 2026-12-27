@@ -130,7 +130,14 @@ eval "$(monitor env)"       # LLM calls from agents started in this shell</pre>
         <dt>Request paths</dt>
         <dd>
           One agent task per entry: each model call, the tool calls it led to and how long each took, as a timeline. Blocked
-          calls are marked. Needs the LLM calls to go through the monitor (<code>monitor env</code>).
+          calls are marked. Needs the LLM calls to go through the monitor (<code>monitor env</code>). Below the timeline,
+          <em>Changes</em> shows what the task did to files, one diff per file (with <code>capture.tools</code> on).
+        </dd>
+        <dt>Why this call</dt>
+        <dd>
+          In the details of a tool call: the model response that asked for it and what the model wrote, the results it had
+          just read (or, without the LLM proxy, the calls just before it in the session), and a warning when one of them
+          looked like a prompt injection or secrets were read earlier.
         </dd>
         <dt>Tools</dt>
         <dd>Every server and its tools, what the policy does with each one, and how often each was called, blocked or failed.</dd>

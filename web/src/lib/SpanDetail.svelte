@@ -5,10 +5,24 @@
   import Redacted from './Redacted.svelte';
   import Icon from './Icon.svelte';
   import RuleBuilder from './RuleBuilder.svelte';
-  import { fmtMs, fmtTokens, get, isLLM, pretty, toolCallsOf, shownStatus, redactionsOf, infoOf } from './api.js';
+  import Why from './Why.svelte';
+  import Diff from './Diff.svelte';
+  import { fmtMs, fmtTokens, get, isLLM, pretty, toolCallsOf, shownStatus, redactionsOf, infoOf, editsFiles } from './api.js';
 
   // inPath: the drawer is opened from the request path view, so no link back to it.
-  let { span, onclose, inPath = false } = $props();
+  // onselect(span): open another call in this drawer (from "Why this call").
+  let { span, onclose, inPath = false, onselect = null } = $props();
+
+  // What a file-editing call changed (GET /spans/{id}/changes).
+  let diff = $state(null);
+  $effect(() => {
+    diff = null;
+    if (!editsFiles(span) || !span.has_content) return;
+    const id = span.span_id;
+    get(`spans/${encodeURIComponent(id)}/changes`)
+      .then((d) => id === span.span_id && (diff = d))
+      .catch(() => {});
+  });
   // Special categories are redacted too (capture.sensitive_categories).
   const categories = infoOf().redact_categories ?? true;
 
@@ -222,6 +236,16 @@
     <p><a href={'#/paths/' + encodeURIComponent(span.trace_id)} onclick={onclose}>Open the request path →</a></p>
   {/if}
 
+  {#if diff?.files.length}
+    <h3 class="sub-h">Changes</h3>
+    <Diff files={diff.files} single />
+  {/if}
+
+  {#if !isLLM(span) && span.kind !== 'mcp.list'}
+    <Why {span} {onselect} />
+  {/if}
+
+  <h3 class="sub-h">Details</h3>
   <dl>
     {#each fields as [k, v]}
       <dt>{k}</dt>

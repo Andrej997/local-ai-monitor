@@ -15,7 +15,7 @@
 
 It is a single Go binary with a local web UI. No account, no cloud, no telemetry: nothing leaves your machine except the requests your tools were already sending (and, only if you turn it on, an export to your own OpenTelemetry collector).
 
-> **Status: early development.** It works day to day and v0.1.0 is the first release, but commands, settings and the extension API may still change. Features added since v0.1.0 (policy simulation, prompt injection signals, self-protection, data-flow rules) are on `main` until the next release.
+> **Status: early development.** It works day to day and is released on [GitHub](https://github.com/Andrej997/local-ai-monitor/releases), but commands, settings and the extension API may still change before 1.0.
 
 ## Features
 
@@ -29,6 +29,8 @@ It is a single Go binary with a local web UI. No account, no cloud, no telemetry
 - **Guards itself:** a built-in rule asks before an agent edits the policy, removes the Claude Code hook, stops the service or calls the monitor's local API.
 - **LLM proxy** for the Anthropic and OpenAI APIs (and OpenAI-compatible ones such as Ollama or vLLM): model, tokens and the tools each response asked for, streamed through without delay.
 - **Request paths:** LLM calls and the tool calls they caused, linked into one trace per agent task, with a waterfall view.
+- **Why a call happened:** open a tool call to see the model response that asked for it (and what the model wrote), the results it had just read, and whether one of them looked like a prompt injection or secrets were read earlier.
+- **What a task changed:** the edits an agent made to files during a task (Write, Edit, MultiEdit, NotebookEdit and MCP file servers), as one diff per file, each change linked to its call.
 - **Private by default:** only metadata is stored. Content capture is opt-in, and then always redacted: API keys, passwords, e-mail addresses, card numbers, IBANs, and special categories of personal data (health, religion, …) through language packs you can extend.
 - **Local web UI:** live feed with a time range for going back through history, request paths, tools inventory, policy hit counts, a built-in guide, light and dark theme. `monitor tail` for the terminal.
 - **OpenTelemetry export** (OTLP/HTTP, GenAI conventions) to Jaeger, Grafana Tempo, Langfuse and others. Captured content is never exported.
@@ -350,13 +352,17 @@ monitor serve --open    # http://127.0.0.1:8787/
 
 The UI is embedded in the binary. It has four views and a built-in **Guide** (what the tool is for, how to connect an agent, what each status means):
 - **Live:** requests as they happen (MCP and LLM), streamed over SSE, with search and filters for layer, server and status. Click a row for details. Tiles show the totals for the last 24 h.
-- **Request paths:** one agent task per entry. A waterfall shows each LLM call, the MCP calls it led to (blocked ones marked), and tools the client ran itself, with timing and tokens.
+- **Request paths:** one agent task per entry. A waterfall shows each LLM call, the MCP calls it led to (blocked ones marked), and tools the client ran itself, with timing and tokens. Below it, **Changes** shows what the task did to files: one diff per file, with every change linked to the call that made it. Changes that were blocked or never ran are shown greyed out, as what the agent tried to do.
+
+In the details of a tool call, **Why this call** names the LLM call whose response asked for it (with what the model wrote, when prompts are stored, or the prompt it answered) and the tool results the model had just read. When the agent's LLM calls do not go through the monitor (a Claude Code session seen only through the hook), it lists the calls that finished just before in the same session instead. On top it flags a result that looked like a prompt injection (right before the call, or earlier in the session) and secrets read earlier. A file-editing call shows its own diff.
+
+Diffs need `capture.tools` (they are built from the stored, redacted arguments and results). Claude Code reports the exact hunks of an edit, with line numbers; for other tools the diff is rebuilt from the arguments, without line numbers. A value cut short at `capture.max_bytes` gives an incomplete diff, and the UI says so.
 - **Tools:** every MCP server and its tools, with what the policy does to each one (allowed / depends on arguments / blocked and hidden / would block) and the rules involved. It also shows call, block and error counts.
 - **Policy:** the active rules in order, with their hit counts (asked / allowed for ask rules), plus a warning when the mode is dry-run or the file is invalid. It refreshes as you edit the file.
 
 Calls waiting for approval appear above every view. Like the proxy, the API accepts only local requests. The UI is served with a strict Content-Security-Policy.
 
-`GET /api/v1/spans` takes `since` and `until` (Unix milliseconds or RFC 3339) and `before_id` for the next page back; `GET /api/v1/stats` with `since`/`until` adds the counts of that range. The API under `/api/v1/` is GET only, except the decision on a call that awaits approval (see *Ask before running*) and the policy simulation, a POST that carries a draft policy and changes nothing.
+`GET /api/v1/spans/{id}/why` explains a tool call; `GET /api/v1/traces/{id}/changes` and `GET /api/v1/spans/{id}/changes` return the file changes (they read captured content, so they need the same permission as `/content`). `GET /api/v1/spans` takes `since` and `until` (Unix milliseconds or RFC 3339) and `before_id` for the next page back; `GET /api/v1/stats` with `since`/`until` adds the counts of that range. The API under `/api/v1/` is GET only, except the decision on a call that awaits approval (see *Ask before running*) and the policy simulation, a POST that carries a draft policy and changes nothing.
 
 ## Watch from the terminal
 

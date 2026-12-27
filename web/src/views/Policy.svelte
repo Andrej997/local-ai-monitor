@@ -277,5 +277,5 @@
 {/if}
 
 {#if selected}
-  <SpanDetail span={selected} onclose={() => (selected = null)} />
+  <SpanDetail span={selected} onclose={() => (selected = null)} onselect={(s) => (selected = s)} />
 {/if}

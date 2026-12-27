@@ -145,6 +145,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/policy", s.guard(ext.ActionReadPolicy, s.policy))
 	mux.HandleFunc("POST /api/v1/policy/simulate", s.guard(ext.ActionReadEvents, s.needStore(s.simulate)))
 	mux.HandleFunc("GET /api/v1/spans/{span_id}/content", s.guard(ext.ActionReadContent, s.needStore(s.content)))
+	mux.HandleFunc("GET /api/v1/spans/{span_id}/why", s.guard(read, s.needStore(s.why)))
+	mux.HandleFunc("GET /api/v1/spans/{span_id}/changes", s.guard(ext.ActionReadContent, s.needStore(s.spanChanges)))
+	mux.HandleFunc("GET /api/v1/traces/{id}/changes", s.guard(ext.ActionReadContent, s.needStore(s.traceChanges)))
 	mux.HandleFunc("GET /api/v1/approvals", s.guard(ext.ActionReadApprovals, s.needStore(s.approvals)))
 	mux.HandleFunc("POST /api/v1/approvals/{id}", s.guard(ext.ActionDecideApproval, s.needStore(s.decide)))
 	return mux

@@ -135,3 +135,10 @@ export function toolCallsOf(s) {
     return [];
   }
 }
+
+// editsFiles: a call that can change files (internal/changes.Edits).
+export function editsFiles(s) {
+  if (!s || isLLM(s)) return false;
+  if (s.server === 'claude-code') return ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(s.tool);
+  return ['write_file', 'edit_file', 'create_file', 'str_replace', 'insert', 'apply_patch'].includes((s.tool || '').toLowerCase());
+}

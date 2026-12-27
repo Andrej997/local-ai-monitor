@@ -210,3 +210,27 @@ func (s *Store) LinkToolCallAs(ctx context.Context, rowID int64, traceID, parent
 	n, err := res.RowsAffected()
 	return n == 1, err
 }
+
+// Span returns one span by its span id, nil when there is none.
+func (s *Store) Span(ctx context.Context, spanID string) (*Row, error) {
+	rows, err := s.scan(ctx, `SELECT id, `+selectCols+` FROM spans
+		WHERE tenant_id = ? AND span_id = ? ORDER BY id DESC LIMIT 1`,
+		event.DefaultTenant, spanID)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &rows[0], nil
+}
+
+// SessionCallsBefore returns the tool and resource calls of a session that
+// started before t, newest first: what the agent had done just before.
+func (s *Store) SessionCallsBefore(ctx context.Context, session string, t time.Time, limit int) ([]Row, error) {
+	if session == "" {
+		return nil, nil
+	}
+	return s.scan(ctx, `SELECT id, `+selectCols+` FROM spans
+		WHERE tenant_id = ? AND session_id = ? AND start_ns < ?
+		  AND kind IN ('tool.call', 'mcp.tool_call', 'mcp.resource')
+		ORDER BY start_ns DESC, id DESC LIMIT ?`,
+		event.DefaultTenant, session, t.UnixNano(), limit)
+}

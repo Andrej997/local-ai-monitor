@@ -597,3 +597,33 @@ button.quiet:hover { background: var(--fill); }
 .up.show { opacity: 1; visibility: visible; pointer-events: auto; transform: none; }
 .up:hover { background: var(--blue); color: var(--black); }
 @media (prefers-reduced-motion: reduce) { .up { transition: none; transform: none; } }
+
+/* Why this call (SpanDetail) */
+.why-signal { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
+.why-signal .icon { flex: none; margin-top: 3px; }
+.why-label { margin: 10px 0 4px; font-size: 13px; }
+.why-list { list-style: none; padding: 0; margin: 4px 0 8px; display: grid; gap: 4px; }
+.why-list li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+button.link, button.link:hover { background: none; border: 0; padding: 0; height: auto; border-radius: 0; font-weight: 400; color: var(--blue); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+button.link.mono { font-family: var(--mono); font-size: 13px; }
+
+/* Diffs (Paths changes card, SpanDetail) */
+.changes-card { margin-top: 16px; }
+.changes-body { padding: 16px 20px; }
+.changes-card .note { padding: 0 20px; }
+.diff-files { display: grid; gap: 10px; }
+.diff-file { border: 1px solid var(--hairline); border-radius: var(--radius-sm); padding: 8px 12px; }
+.diff-file summary { display: flex; justify-content: space-between; gap: 12px; cursor: pointer; align-items: center; }
+.diff-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.diff-count { flex: none; font-family: var(--mono); font-size: 13px; }
+.add-n { color: var(--good); }
+.del-n { color: var(--critical); }
+.diff-call { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0 4px; font-size: 13px; }
+.chip.warn { background: var(--warning-wash); }
+.diff-note { margin: 4px 0; }
+pre.diff { margin: 4px 0 8px; padding: 8px 0; border-radius: var(--radius-sm); background: var(--code-bg); font-family: var(--mono); font-size: 12.5px; line-height: 1.5; overflow-x: auto; white-space: pre; }
+pre.diff span { display: inline-block; min-width: 100%; padding: 0 12px; box-sizing: border-box; }
+pre.diff .add { background: color-mix(in srgb, var(--good) 16%, transparent); }
+pre.diff .del { background: color-mix(in srgb, var(--critical) 14%, transparent); }
+pre.diff .hunk { color: var(--ink-2); }
+pre.diff.not-applied, .diff-call.not-applied { opacity: .6; }

@@ -1,7 +1,8 @@
 <!-- Copyright (c) 2026 Andrej Kaločanj Mohači
      SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  import { get, fmtMs, fmtTokens, fmtTime, ago, isLLM, toolCallsOf, shownStatus } from '../lib/api.js';
+  import { get, fmtMs, fmtTokens, fmtTime, ago, isLLM, toolCallsOf, shownStatus, editsFiles } from '../lib/api.js';
+  import Diff from '../lib/Diff.svelte';
   import StatusBadge from '../lib/StatusBadge.svelte';
   import Icon from '../lib/Icon.svelte';
   import SpanDetail from '../lib/SpanDetail.svelte';
@@ -63,6 +64,25 @@
   });
 
   let summary = $derived(list.find((t) => t.trace_id === current));
+
+  // What the task changed in files (GET /traces/{id}/changes), loaded again
+  // only when its file-editing calls change.
+  let editSpans = $derived((detail?.trace_id === current ? detail.spans : []).filter(editsFiles));
+  let editKey = $derived(current + '|' + editSpans.map((s) => s.span_id + (s.has_content ? '+' : '') + s.status + (s.attrs?.approval ?? '')).join(','));
+  let changes = $state(null);
+  let changesError = $state('');
+  $effect(() => {
+    const key = editKey;
+    const id = current;
+    if (!editSpans.length) {
+      changes = null;
+      return;
+    }
+    get('traces/' + encodeURIComponent(id) + '/changes')
+      .then((c) => key === editKey && ((changes = c), (changesError = '')))
+      .catch((e) => (changesError = e.message));
+  });
+  const openSpan = (id) => (selected = detail?.spans.find((s) => s.span_id === id) ?? selected);
 
   function titleOf(t) {
     if (t.kind === 'agent') return [t.clients[0], t.models[0]].filter(Boolean).join(' · ') || 'Agent task';
@@ -324,6 +344,37 @@
             {/if}
           </p>
         </div>
+
+        {#if editSpans.length}
+          <div class="card changes-card">
+            <div class="card-head">
+              <div>
+                <h2>Changes</h2>
+                <div class="sub">
+                  {#if changes?.files.length}
+                    {changes.files.length} file{changes.files.length === 1 ? '' : 's'} ·
+                    <span class="add-n">+{changes.files.reduce((n, f) => n + f.added, 0)}</span>
+                    <span class="del-n">−{changes.files.reduce((n, f) => n + f.removed, 0)}</span> lines
+                  {:else}
+                    What the agent changed in files during this task
+                  {/if}
+                </div>
+              </div>
+            </div>
+            {#if changesError}
+              <p class="note">Cannot load changes: {changesError}</p>
+            {:else if changes?.files.length}
+              <div class="changes-body"><Diff files={changes.files} onopen={openSpan} /></div>
+            {/if}
+            {#if changes && changes.unreadable}
+              <p class="note">
+                {changes.unreadable} of {changes.calls} file-editing call{changes.calls === 1 ? '' : 's'}
+                {changes.unreadable === 1 ? 'has' : 'have'} no readable arguments:
+                {#if changes.unreadable === changes.calls}tool content is not stored; set <code>capture.tools: true</code> in <code>config.yaml</code>.{:else}not stored, or cut short at <code>capture.max_bytes</code>.{/if}
+              </p>
+            {/if}
+          </div>
+        {/if}
       {:else}
         <div class="empty">Loading…</div>
       {/if}
@@ -338,5 +389,5 @@
 {/if}
 
 {#if selected}
-  <SpanDetail span={selected} inPath onclose={() => (selected = null)} />
+  <SpanDetail span={selected} inPath={selected.trace_id === current} onclose={() => (selected = null)} onselect={(s) => (selected = s)} />
 {/if}
