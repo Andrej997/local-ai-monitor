@@ -33,6 +33,7 @@ func (s *Store) CompleteToolCall(ctx context.Context, spanID string, end time.Ti
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, `
 		UPDATE spans SET
+		    rev = `+revNext+`,
 		    duration_ns = CASE WHEN ? >= 0 THEN ? ELSE MAX(0, ? - start_ns) END,
 		    status = ?, error = ?,
 		    attrs = json_patch(CASE WHEN json_extract(attrs, '$.approval') = 'asked_in_claude'
@@ -195,7 +196,7 @@ func (s *Store) PendingDest(ctx context.Context, since time.Time, limit int) ([]
 // (attribute dest_ip_dns), unless the call was blocked in the meantime.
 func (s *Store) SetDestIP(ctx context.Context, spanID, value string) error {
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE spans SET attrs = json_set(attrs, '$.dest_ip_dns', ?)
+		UPDATE spans SET attrs = json_set(attrs, '$.dest_ip_dns', ?), rev = `+revNext+`
 		WHERE span_id = ? AND tenant_id = ? AND status != 'blocked'`,
 		value, spanID, event.DefaultTenant)
 	return err

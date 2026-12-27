@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS spans (
 	input_tokens    INTEGER NOT NULL DEFAULT 0,
 	output_tokens   INTEGER NOT NULL DEFAULT 0,
 	cache_read_tokens  INTEGER NOT NULL DEFAULT 0,
-	cache_write_tokens INTEGER NOT NULL DEFAULT 0
+	cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+	rev             INTEGER NOT NULL DEFAULT 0 -- see revNext
 );
 CREATE INDEX IF NOT EXISTS spans_tenant_start ON spans(tenant_id, start_ns);
 CREATE INDEX IF NOT EXISTS spans_trace ON spans(trace_id);
@@ -111,7 +112,15 @@ var addedColumns = []struct{ table, name, def string }{
 	{"spans", "cache_write_tokens", "INTEGER NOT NULL DEFAULT 0"},
 	{"approvals", "decided_by", "TEXT NOT NULL DEFAULT ''"}, // M6
 	{"span_content", "redactions", "INTEGER NOT NULL DEFAULT 0"},
+	{"spans", "rev", "INTEGER NOT NULL DEFAULT 0"},
 }
+
+// revNext is the value an UPDATE gives spans.rev: one more than any row
+// has. SQLite runs one write at a time, across processes too, so later
+// changes always get a higher rev; the live stream sends the rows whose
+// rev passed the last one it saw (UpdatedAfter). Inserts keep 0: new rows
+// are followed by id.
+const revNext = `(SELECT COALESCE(MAX(rev), 0) + 1 FROM spans)`
 
 func migrate(db *sql.DB) error {
 	have := map[string]bool{}
@@ -140,7 +149,9 @@ func migrate(db *sql.DB) error {
 			return err
 		}
 	}
-	return nil
+	// Indexes on added columns, once they exist.
+	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS spans_rev ON spans(rev)`)
+	return err
 }
 
 // Store is a SQLite-backed span store.
@@ -407,6 +418,41 @@ const injectionSQL = "json_extract(attrs, '$.injection') IS NOT NULL"
 const wouldBlockSQL = "(policy_action = 'deny' AND policy_enforced = 0 AND status != 'blocked')"
 
 // MaxID returns the newest row id (0 when empty).
+// MaxRev is the highest rev of a changed row (revNext).
+func (s *Store) MaxRev(ctx context.Context) (int64, error) {
+	var rev sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT MAX(rev) FROM spans`).Scan(&rev)
+	return rev.Int64, err
+}
+
+// UpdatedAfter returns the rows changed after they were recorded (a tool
+// call completed, a destination resolved, a call linked) whose rev is
+// above rev, in the order they changed, at most limit of them, and the
+// rev of the last one.
+func (s *Store) UpdatedAfter(ctx context.Context, rev int64, limit int) ([]Row, int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, rev FROM spans WHERE tenant_id = ? AND rev > ? ORDER BY rev LIMIT ?`,
+		event.DefaultTenant, rev, limit)
+	if err != nil {
+		return nil, rev, err
+	}
+	var ids []any
+	last := rev
+	for rows.Next() {
+		var id, r int64
+		if err := rows.Scan(&id, &r); err != nil {
+			rows.Close()
+			return nil, rev, err
+		}
+		ids, last = append(ids, id), r
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(ids) == 0 {
+		return nil, rev, err
+	}
+	out, err := s.scan(ctx, `SELECT id, `+selectCols+` FROM spans WHERE id IN (?`+strings.Repeat(",?", len(ids)-1)+`) ORDER BY rev`, ids...)
+	return out, last, err
+}
+
 func (s *Store) MaxID(ctx context.Context) (int64, error) {
 	var id sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `SELECT MAX(id) FROM spans`).Scan(&id)

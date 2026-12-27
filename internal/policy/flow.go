@@ -173,6 +173,10 @@ var netCommand = regexp.MustCompile(`(?:^|[\s;&|(` + "`" + `$])(curl|wget|https?
 
 var urlRe = regexp.MustCompile(`(?i)\b(?:https?|wss?|ftp|sftp|ssh|git)://[^\s'"<>|;&()` + "`" + `]+`)
 var scpRe = regexp.MustCompile(`(?:^|\s)(?:[A-Za-z0-9._\-]+@)?([A-Za-z0-9][A-Za-z0-9.\-]*\.[A-Za-z]{2,}|[A-Za-z0-9][A-Za-z0-9.\-]*):[^\s/]?`)
+
+// bareLocalRe finds this machine named without a scheme: curl localhost:8080/x.
+var bareLocalRe = regexp.MustCompile(`(?:^|[\s'"=@])(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)(?::\d+)?(?:[/\s'"]|$)`)
+
 var userHostRe = regexp.MustCompile(`(?:^|\s)[A-Za-z0-9._\-]+@([A-Za-z0-9][A-Za-z0-9.\-]*[A-Za-z0-9])\b`)
 
 // defaultHosts are the services some CLIs talk to without naming a host.
@@ -255,56 +259,62 @@ func sendsVerb(tool string) bool {
 }
 
 // bashEgress reads the destinations of a shell command that uses a
-// network tool. A command whose only destinations are this machine does
-// not send out; one whose destination cannot be read is Unknown.
+// network tool. Each network command is read up to the next ; & | or
+// newline: one whose only destination is this machine does not send out,
+// one whose destination cannot be read makes the call Unknown.
 func bashEgress(cmd string, e *Egress, add func(string)) {
-	cmds := netCommand.FindAllStringSubmatch(cmd, -1)
-	if len(cmds) == 0 {
+	cmd = shellCode(cmd) // text in here-documents and grep patterns is not a command
+	matches := netCommand.FindAllStringSubmatchIndex(cmd, -1)
+	if len(matches) == 0 {
 		return
 	}
-	found, local := false, false
-	for _, u := range urlRe.FindAllString(cmd, -1) {
-		switch h := hostOf(u); {
-		case h == "":
-		case localHost(h):
-			local = true
-		default:
-			add(h)
-			found = true
+	found, unknown := false, false
+	for _, m := range matches {
+		seg := cmd[m[2]:]
+		if k := strings.IndexAny(seg, ";&|\n"); k >= 0 {
+			seg = seg[:k]
 		}
-	}
-	for _, c := range cmds {
-		word := strings.Join(strings.Fields(c[1]), " ")
+		word := strings.Join(strings.Fields(cmd[m[2]:m[3]]), " ")
+		hosts, local := 0, bareLocalRe.MatchString(seg)
+		for _, u := range urlRe.FindAllString(seg, -1) {
+			switch h := hostOf(u); {
+			case h == "":
+			case localHost(h):
+				local = true
+			default:
+				add(h)
+				hosts++
+			}
+		}
 		if h, ok := defaultHosts[word]; ok {
 			add(h)
-			found = true
+			hosts++
 		}
 		switch strings.Fields(word)[0] {
 		case "ssh", "scp", "sftp", "rsync", "git":
-			for _, m := range userHostRe.FindAllStringSubmatch(cmd, -1) {
-				if localHost(m[1]) {
+			for _, um := range userHostRe.FindAllStringSubmatch(seg, -1) {
+				if localHost(um[1]) {
 					local = true
 				} else {
-					add(m[1])
-					found = true
+					add(um[1])
+					hosts++
 				}
 			}
-			for _, m := range scpRe.FindAllStringSubmatch(cmd, -1) {
-				if strings.Contains(m[1], ".") && !localHost(m[1]) {
-					add(m[1])
-					found = true
+			for _, sm := range scpRe.FindAllStringSubmatch(seg, -1) {
+				if strings.Contains(sm[1], ".") && !localHost(sm[1]) {
+					add(sm[1])
+					hosts++
 				}
 			}
 		}
+		switch {
+		case hosts > 0:
+			found = true
+		case !local:
+			unknown = true
+		}
 	}
-	switch {
-	case found:
-		e.Out = true
-	case local:
-		// only this machine: nothing leaves it
-	default:
-		e.Out, e.Unknown = true, true
-	}
+	e.Out, e.Unknown = found || unknown, unknown
 }
 
 // hostOf returns the host of a URL, "" when there is none.

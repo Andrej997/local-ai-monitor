@@ -200,7 +200,7 @@ func (s *Store) LinkToolCall(ctx context.Context, rowID int64, traceID, parentSp
 // LinkToolCallAs is LinkToolCall with the link kind to record.
 func (s *Store) LinkToolCallAs(ctx context.Context, rowID int64, traceID, parentSpanID, toolUseID, kind string) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE spans SET trace_id = ?, parent_id = ?, link_kind = ?,
+		UPDATE spans SET trace_id = ?, parent_id = ?, link_kind = ?, rev = `+revNext+`,
 		       attrs = json_set(attrs, '$.tool_use_id', ?)
 		WHERE id = ? AND link_kind = ?`,
 		traceID, parentSpanID, kind, toolUseID, rowID, event.LinkSession)

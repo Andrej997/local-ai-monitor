@@ -113,7 +113,7 @@
         queued = [];
         error = '';
         loaded = true;
-        if (live) close = stream({ ...params, since: win.since, after_id: data.length ? Math.max(...data.map((r) => r.id)) : undefined }, onSpan, (s) => (conn = s));
+        if (live) close = stream({ ...params, since: win.since, after_id: data.length ? Math.max(...data.map((r) => r.id)) : undefined }, onSpan, (s) => (conn = s), onUpdate);
       } catch (e) {
         if (!cancelled) error = e.message;
       }
@@ -132,6 +132,14 @@
     if (rows.some((r) => r.id === s.id)) return;
     rows = placed(rows, s).slice(0, MAX_ROWS);
     ping();
+  }
+
+  // onUpdate replaces a row that changed after it was shown.
+  function onUpdate(s) {
+    const swap = (list) => (list.some((r) => r.id === s.id) ? list.map((r) => (r.id === s.id ? s : r)) : list);
+    rows = swap(rows);
+    queued = swap(queued);
+    if (selected?.id === s.id) selected = s;
   }
 
   // placed puts a row where its start time belongs (rows are newest first):

@@ -313,6 +313,14 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	f := s.filter(r)
 	f.Follow, f.Limit = true, 200
+	// Rows also change after they are sent (a Claude Code call completes,
+	// its destination is resolved): those go out as "update" events, for
+	// rows the client already shows. It ignores the others.
+	rev, err := s.Store.MaxRev(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -332,6 +340,22 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		maxID, err := s.Store.MaxID(ctx)
 		if err != nil {
 			return
+		}
+		if maxRev, err := s.Store.MaxRev(ctx); err == nil && maxRev > rev {
+			rows, last, err := s.Store.UpdatedAfter(ctx, rev, 200)
+			if err != nil {
+				return
+			}
+			for _, row := range rows {
+				if row.ID > after {
+					continue // not sent yet: it goes out as a new row
+				}
+				b, _ := json.Marshal(ToSpan(row))
+				fmt.Fprintf(w, "event: update\ndata: %s\n\n", b)
+			}
+			rev = last
+			fl.Flush()
+			lastWrite = time.Now()
 		}
 		if maxID > after {
 			f.AfterID = after

@@ -52,15 +52,18 @@ export async function get(path, params = {}) {
   return res.json();
 }
 
-// stream calls onSpan for each new request and onState('open' | 'reconnecting').
-// It returns a function that closes the stream.
-export function stream(params, onSpan, onState) {
+// stream calls onSpan for each new request, onUpdate when a request it
+// already sent changed (a tool call completed, its destination was
+// resolved), and onState('open' | 'reconnecting'). It returns a function
+// that closes the stream.
+export function stream(params, onSpan, onState, onUpdate) {
   const url = new URL('/api/v1/stream', location.origin);
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
   }
   const es = new EventSource(url);
   es.addEventListener('span', (e) => onSpan(JSON.parse(e.data)));
+  if (onUpdate) es.addEventListener('update', (e) => onUpdate(JSON.parse(e.data)));
   es.onopen = () => onState('open');
   es.onerror = () => onState('reconnecting');
   return () => es.close();
