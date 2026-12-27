@@ -212,6 +212,21 @@ rules:
           <code>not_host_in: [github.com, "*.python.org"]</code> for one that sends anywhere else (see <a href="#g-flow">Data flow</a>).
         </li>
         <li>
+          <strong>Sequences (kill chains):</strong> <code>after:</code> lists earlier calls of the same session that must have happened, in
+          order, within <code>within: 5</code> calls (default 10) or a time such as <code>within: 30m</code>. For example: ask before
+          <code>sh install.sh</code> when a <code>curl</code> download came just before it. A step is recorded when its call is made, so
+          a new rule sees only calls made after it was added.
+        </li>
+        <li>
+          <strong>Loops:</strong> <code>repeats: 3</code> holds when the same call, with the same arguments, already ran 3 times in the last
+          10 minutes; <code>repeats_failed: 2</code> counts only the runs that failed. The reason tells the agent to try a different approach.
+        </li>
+        <li>
+          <strong>Rate and budget:</strong> <code>calls_per_minute_over: 30</code> holds for the 31st tool call of a session within a minute;
+          <code>tokens_today_over: 2M</code> once today's tokens (input with cache, plus output) pass the limit. On a
+          <code>provider</code>/<code>model</code> rule it counts only the models the rule matches, on a tool rule all of them.
+        </li>
+        <li>
           <strong>Build a rule from a call:</strong> open a request and choose <em>Create a rule from this call</em>. It writes the
           YAML to paste here and shows how many recorded calls of the last 7 days it would catch.
         </li>

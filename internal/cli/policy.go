@@ -101,6 +101,32 @@ rules:
   #   when: { after_injection: true }
   #   action: ask
 
+  # The agent keeps retrying a call that fails: stop and ask.
+  - name: stop-failing-loops
+    match: { tool: "*" }
+    when: { repeats_failed: 3 }
+    action: ask
+
+  # A script was downloaded, then run (a kill chain: earlier calls, in order).
+  # - name: download-then-run
+  #   after:
+  #     - match: { server: claude-code, tool: Bash }
+  #       when: { arg: command, regex: '\b(curl|wget)\b' }
+  #   within: 5
+  #   match: { server: claude-code, tool: Bash }
+  #   when: { arg: command, regex: '^(sh|bash|zsh) ' }
+  #   action: ask
+
+  # Too many calls too fast, or too many tokens today.
+  # - name: slow-down
+  #   match: { tool: "*" }
+  #   when: { calls_per_minute_over: 30 }
+  #   action: ask
+  # - name: opus-budget
+  #   match: { model: "claude-opus*" }
+  #   when: { tokens_today_over: 20M }
+  #   action: deny
+
   # - name: confirm-moves
   #   match: { tool: "move_file" }
   #   action: ask
@@ -164,7 +190,15 @@ func policyCheck(args []string) int {
 	}
 	fmt.Printf("OK: %s\n  mode: %s, default: %s, %d rules\n", p.Source, p.Mode, p.Default, len(p.Rules))
 	for i, r := range p.Rules {
-		fmt.Printf("  %2d. %-30s %s\n", i+1, r.Name, r.Action)
+		seq := ""
+		if len(r.After) > 0 {
+			steps := "1 earlier call"
+			if len(r.After) > 1 {
+				steps = fmt.Sprintf("%d earlier calls", len(r.After))
+			}
+			seq = fmt.Sprintf("  (after %s, within %s)", steps, r.Within)
+		}
+		fmt.Printf("  %2d. %-30s %s%s\n", i+1, r.Name, r.Action, seq)
 	}
 	return 0
 }

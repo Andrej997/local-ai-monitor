@@ -6,6 +6,7 @@ package mcp
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"mime"
@@ -44,6 +45,7 @@ type HTTPConfig struct {
 
 	InjectionScan bool // see Config
 	InjectionWarn bool
+	Usage         func(ctx context.Context, since time.Time) ([]policy.ModelTokens, error) // see Config
 }
 
 // HTTPProxy is a reverse proxy for the MCP Streamable HTTP transport. It
@@ -283,7 +285,7 @@ func (h *HTTPProxy) session(name, sid string) *Session {
 	}
 	s := NewSession(Config{ServerName: name, Policy: h.cfg.Policy, Sink: h.cfg.Sink, Logf: h.cfg.Logf,
 		Capture: h.cfg.Capture, Approver: h.cfg.Approver, Hook: h.cfg.Hook,
-		InjectionScan: h.cfg.InjectionScan, InjectionWarn: h.cfg.InjectionWarn})
+		InjectionScan: h.cfg.InjectionScan, InjectionWarn: h.cfg.InjectionWarn, Usage: h.cfg.Usage})
 	if sid != "" {
 		h.sessions[sessionKey(name, sid)] = &httpSession{s: s, last: time.Now()}
 	}

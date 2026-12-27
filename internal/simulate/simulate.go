@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Andrej997/local-ai-monitor/internal/event"
 	"github.com/Andrej997/local-ai-monitor/internal/policy"
 	"github.com/Andrej997/local-ai-monitor/internal/redact"
 	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
@@ -121,6 +122,12 @@ func Run(ctx context.Context, st *sqlite.Store, p *policy.Policy, o Options) (*R
 		source string
 	}
 	lastTaint := map[string]taint{}
+	// The session histories and the day's tokens, rebuilt from the replayed
+	// calls for sequence, loop, rate and budget rules. Tokens used earlier
+	// that day, before o.Since, are not counted.
+	history := map[string][]policy.Call{}
+	tokens := map[[2]string]int64{}
+	var day time.Time
 	var examples []Example // ring of the newest
 	for _, c := range calls {
 		req, noArgs := request(c)
@@ -151,7 +158,31 @@ func Run(ctx context.Context, st *sqlite.Store, p *policy.Policy, o Options) (*R
 			}
 		}
 
+		req.ArgsHash, req.Time = c.ArgsHash, c.Start
+		if c.SessionID != "" && req.Kind == policy.KindTool {
+			req.History = history[c.SessionID]
+		}
+		if ds := policy.DayStart(c.Start); !ds.Equal(day) {
+			day, tokens = ds, map[[2]string]int64{}
+		}
+		for k, n := range tokens {
+			req.TokensToday = append(req.TokensToday, policy.ModelTokens{Provider: k[0], Model: k[1], Tokens: n})
+		}
+
 		d := policy.Decide(p, nil, req)
+
+		if c.Provider != "" {
+			tokens[[2]string{c.Provider, c.Model}] += c.InputTokens + c.CacheReadTokens + c.CacheWriteTokens + c.OutputTokens
+		}
+		if c.SessionID != "" && req.Kind == policy.KindTool && ran(c) {
+			h := append(history[c.SessionID], policy.Call{Server: c.Server, Tool: c.Tool, ArgsHash: c.ArgsHash,
+				Failed: c.Status == event.StatusError, Time: c.Start, Steps: steps(p, req, c)})
+			if len(h) > policy.HistoryLimit {
+				h = h[len(h)-policy.HistoryLimit:]
+			}
+			history[c.SessionID] = h
+		}
+
 		now := Outcome{Action: string(d.Action), Rule: d.Rule, Detail: d.Detail, Unknown: d.Unknown}
 		was := Outcome{Action: c.PolicyAction, Rule: c.PolicyRule}
 		if was.Action == "" {
@@ -211,6 +242,32 @@ func Run(ctx context.Context, st *sqlite.Store, p *policy.Policy, o Options) (*R
 		rep.Rules = []RuleCount{}
 	}
 	return rep, nil
+}
+
+// ran reports whether a recorded call ran: it was not blocked, and was not
+// left waiting for an answer in the client.
+func ran(c sqlite.CallRow) bool {
+	return c.Status != event.StatusBlocked && c.Attrs["approval"] != "asked_in_claude"
+}
+
+// steps are the sequence steps of p a recorded call matches. Without its
+// arguments, the steps that test them are taken from what was recorded
+// when the call was made.
+func steps(p *policy.Policy, req policy.Request, c sqlite.CallRow) []string {
+	out := p.StepsOf(req)
+	if !req.ArgsUnknown {
+		return out
+	}
+	seen := map[string]bool{}
+	for _, s := range out {
+		seen[s] = true
+	}
+	for _, s := range policy.SplitSteps(c.Attrs["steps"]) {
+		if !seen[s] {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // request rebuilds the policy request of a recorded call. noArgs reports a

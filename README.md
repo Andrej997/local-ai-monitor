@@ -25,6 +25,7 @@ It is a single Go binary with a local web UI. No account, no cloud, no telemetry
 - **Policy in YAML:** `allow`, `deny` or `ask` by server, tool, arguments (`path_under`, `regex`, …), LLM provider or model.
 - **Stops secrets from leaving:** a rule with `contains_secret` asks or blocks when an API key, token, private key or password is about to go out in a tool call, such as a `curl` command or a web request. Dry-run mode to see what would be blocked. Changes apply within a second; an invalid policy blocks everything (fail-closed).
 - **Read a secret, then send it out:** the monitor notes when a session reads credentials (`.env`, `~/.ssh`, `~/.aws`, `printenv`, a key in a tool result) and which calls send data off the machine, and to where. A rule can ask before anything leaves a session that read secrets, or allow web requests only to the hosts you list. Secrets on their way to a model are recorded too, and can be blocked or masked.
+- **Sequences, loops and budgets:** rules over what a session did before the current call: a download followed by running the script, the same failing call retried again and again, too many calls a minute, or more tokens today than you allow.
 - **Approve risky calls:** `ask` rules hold a call until you click Allow or Deny in the web UI, with a desktop notification.
 - **Flags prompt injection:** tool results (web pages, files, e-mails) are scanned for text written to steer the model: "ignore previous instructions", "do not tell the user", hidden Unicode, instructions in HTML comments or base64. The call is marked, the model gets a warning, and an `after_injection` rule can ask before what comes next.
 - **Rules from real calls:** open a call and get the YAML of a rule that matches it, with how many recorded calls it would have caught. Replay the recorded calls through a draft policy before you enforce it, in the UI or with `monitor policy simulate`.
@@ -138,7 +139,7 @@ The policy works like this:
 - **Blocked tool calls are not sent to the server.** The agent gets a tool error that names the rule, so the model can adapt.
 - **Tools that are always denied are hidden** from `tools/list`.
 - **`path_under` / `not_path_under` clean `..` before comparing.** On macOS and Windows they also ignore case. Relative paths count as suspicious: deny rules apply to them, allow rules don't.
-- **Condition operators:** `equals`, `prefix`, `contains`, `regex`, `path_under`, `contains_secret`, `after_injection`, `tainted_by`, `sends_out`, `host_in`, plus a `not_` form of each.
+- **Condition operators:** `equals`, `prefix`, `contains`, `regex`, `path_under`, `contains_secret`, `after_injection`, `tainted_by`, `sends_out`, `host_in`, plus a `not_` form of each; and `repeats`, `repeats_failed`, `calls_per_minute_over`, `tokens_today_over`, which take a number. A rule with `after:` applies only after earlier calls (see below).
 
 ### Secrets leaving the machine
 
@@ -185,6 +186,39 @@ These are heuristics over ordinary commands: a script that reads the key and upl
 ```
 
 With `llm_proxy.mask_secrets: true` in `config.yaml` the proxy replaces every credential in a request (history included, since clients resend it) with a `[REDACTED:<kind>]` mark before it goes upstream; the policy then sees the masked request. E-mail addresses and other personal data are left alone, and so are images, files and the model's signed reasoning blocks. Off by default: the model cannot use a masked key either.
+
+### Sequences, loops and budgets
+
+Some risks show only in the order of calls. A rule with `after:` applies only when earlier calls of the same session happened, in order, within a window: `within: 5` calls (the default is 10, at most 100) or a time such as `within: 30m` (at most 24h). Each step is a `match` with optional `when` conditions, like a rule of its own.
+
+```yaml
+  - name: download-then-run
+    after:
+      - match: { server: claude-code, tool: Bash }
+        when: { arg: command, regex: '\b(curl|wget)\b' }
+    within: 5
+    match: { server: claude-code, tool: Bash }
+    when: { arg: command, regex: '^(sh|bash|zsh) ' }
+    action: ask
+  - name: stop-failing-loops        # in the policy that `monitor policy init` writes
+    match: { tool: "*" }
+    when: { repeats_failed: 3 }      # this exact call already failed 3 times in the last 10 minutes
+    action: ask
+  - name: slow-down
+    match: { tool: "*" }
+    when: { calls_per_minute_over: 30 }
+    action: ask
+  - name: opus-budget
+    match: { model: "claude-opus*" }
+    when: { tokens_today_over: 20M } # also 500k or 2_000_000
+    action: deny
+```
+
+- **Steps are recorded when their call is made**, with the rule in effect then: a new sequence rule sees only the calls made after it was added. Only calls that ran count; blocked calls, and calls handed to Claude Code's own prompt and never answered, do not.
+- **`repeats: N`** holds when the same call, with the same arguments, already ran N times in the session in the last 10 minutes; **`repeats_failed: N`** counts only the runs that failed. The reason asks the agent to try something else instead of repeating it.
+- **`calls_per_minute_over: N`** counts this call and the session's other tool calls of the last minute.
+- **`tokens_today_over: N`** sums today's tokens (since local midnight; input with cached input, as the UI shows it, plus output) of the LLM calls the proxy recorded. On a `provider`/`model` rule it counts only the models the rule matches; on a tool rule, every model.
+- The session is the Claude Code session through the hook, and the server process through `monitor wrap`. The simulation replays all of these over the recorded calls.
 
 ### Ask before running
 

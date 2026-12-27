@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Andrej997/local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/policy"
 )
 
 // CompleteToolCall records the result of a call that was stored when it
@@ -88,4 +89,65 @@ func (s *Store) TaintSince(ctx context.Context, session string, since time.Time)
 		return false, "", nil
 	}
 	return err == nil, source, err
+}
+
+// SessionHistory returns the tool calls of the session that started at or
+// after since and ran (were not blocked, and were not left waiting for an
+// answer in the client), oldest first, at most limit of the newest: the
+// history that sequence, loop and rate rules look at.
+func (s *Store) SessionHistory(ctx context.Context, session string, since time.Time, limit int) ([]policy.Call, error) {
+	if session == "" {
+		return nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT server, tool, args_hash, status, start_ns, COALESCE(json_extract(attrs, '$.steps'), '') FROM spans
+		WHERE tenant_id = ? AND start_ns >= ? AND session_id = ? AND kind IN ('tool.call', 'mcp.tool_call')
+		  AND status != 'blocked' AND COALESCE(json_extract(attrs, '$.approval'), '') != 'asked_in_claude'
+		ORDER BY start_ns DESC LIMIT ?`,
+		event.DefaultTenant, since.UnixNano(), session, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []policy.Call
+	for rows.Next() {
+		var c policy.Call
+		var status, steps string
+		var start int64
+		if err := rows.Scan(&c.Server, &c.Tool, &c.ArgsHash, &status, &start, &steps); err != nil {
+			return nil, err
+		}
+		c.Failed, c.Time, c.Steps = status == event.StatusError, time.Unix(0, start), policy.SplitSteps(steps)
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, nil
+}
+
+// TokensSince sums the tokens each model used in LLM calls that started at
+// or after since: input (with cached input, as the UI counts it) plus output.
+func (s *Store) TokensSince(ctx context.Context, since time.Time) ([]policy.ModelTokens, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT provider, model, SUM(input_tokens + cache_read_tokens + cache_write_tokens + output_tokens) FROM spans
+		WHERE tenant_id = ? AND start_ns >= ? AND provider != ''
+		GROUP BY provider, model`,
+		event.DefaultTenant, since.UnixNano())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []policy.ModelTokens
+	for rows.Next() {
+		var t policy.ModelTokens
+		if err := rows.Scan(&t.Provider, &t.Model, &t.Tokens); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }

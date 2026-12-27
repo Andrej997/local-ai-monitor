@@ -75,6 +75,7 @@ func runWrap(args []string) int {
 	var sink event.Sink = event.Discard
 	var writer *pipeline.AsyncWriter
 	var approver approval.Approver
+	var usage func(context.Context, time.Time) ([]policy.ModelTokens, error) // for tokens_today_over
 	defer bridge.Close(exts.Audit)
 	if st, err := sqlite.Open(config.DBPath()); err != nil {
 		logf("cannot open the event store (%v); calls are still checked, but not recorded, and calls under an ask rule are denied", err)
@@ -84,6 +85,7 @@ func runWrap(args []string) int {
 		}
 	} else {
 		defer st.Close()
+		usage = st.TokensSince
 		writer = pipeline.NewAsyncWriter(&bridge.Inserter{Store: st, Sinks: exts.Audit, Logf: logf}, 4096, logf)
 		sink = writer
 		approver = &approval.Store{St: st, Wait: settings.AskTimeout, Logf: logf}
@@ -127,6 +129,7 @@ func runWrap(args []string) int {
 
 		InjectionScan: settings.InjectionScan,
 		InjectionWarn: settings.InjectionWarn,
+		Usage:         usage,
 		OnClientClosed: func() {
 			select {
 			case <-exited:

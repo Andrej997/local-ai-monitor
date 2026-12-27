@@ -33,7 +33,7 @@
   });
 
   // Attributes shown in their own form, or not useful to read raw.
-  const special = new Set(['tool_calls', 'tool_results', 'stop_reason', 'user_agent', 'approval', 'approval_wait_ms', 'source', 'injection', 'injection_match', 'injection_warned', 'taint', 'taint_source', 'dest', 'secrets', 'secrets_masked']);
+  const special = new Set(['tool_calls', 'tool_results', 'stop_reason', 'user_agent', 'approval', 'approval_wait_ms', 'source', 'injection', 'injection_match', 'injection_warned', 'taint', 'taint_source', 'dest', 'secrets', 'secrets_masked', 'steps']);
 
   // Data flow (internal/policy/flow.go): secrets read or sent, and where a call sends data.
   let dests = $derived((span.attrs?.dest ?? '').split(',').filter(Boolean));
@@ -102,6 +102,9 @@
 
   let llm = $derived(isLLM(span));
   let rule = $derived(span.policy_rule || 'the default action');
+  // What the rule's conditions found, from the reason the agent got:
+  // denied by rule "x" (it follows Bash in this session, within 5 calls).
+  let blockedWhy = $derived(span.error?.match(/^denied by rule "[^"]*" \((.+)\)$/s)?.[1] ?? '');
   let calls = $derived(toolCallsOf(span));
   let u = $derived(span.usage);
   let linkLabel = $derived(
@@ -124,6 +127,7 @@
       ['Duration', span.status === 'blocked' ? '' : fmtMs(span.duration_ms)],
       ['Tokens', u ? `${fmtTokens(u.input)} in · ${fmtTokens(u.cache_read)} cached · ${fmtTokens(u.cache_write)} cache write · ${fmtTokens(u.output)} out` : ''],
       ['Stop reason', span.attrs?.stop_reason],
+      ['Sequence steps', (span.attrs?.steps ?? '').split(',').filter(Boolean).map((m) => m.replace(/#(\d+)$/, (_, i) => ` (step ${Number(i) + 1})`)).join(', ')],
       ['Client', span.client],
       ['User agent', span.attrs?.user_agent],
       [llm ? '' : 'Session', llm ? '' : span.session],
@@ -179,6 +183,7 @@
       {:else}
         The call never reached the server; the agent got an error that names the rule.
       {/if}
+      {#if blockedWhy}<br />What the rule found: {blockedWhy}.{/if}
     </p>
   {:else if span.status === 'would-block'}
     <p class="explain would-block">

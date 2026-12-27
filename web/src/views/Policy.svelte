@@ -46,6 +46,13 @@
     host_in: 'it sends only to',
     not_host_in: 'it sends somewhere other than',
   };
+  // Operators that take a count: what they test, for the rule list.
+  const countText = {
+    repeats: (n) => `the same call, with the same arguments, already ran ${n} times in the last 10 minutes`,
+    repeats_failed: (n) => `the same call, with the same arguments, already failed ${n} times in the last 10 minutes`,
+    calls_per_minute_over: (n) => `the session made more than ${n} tool calls in the last minute`,
+    tokens_today_over: (n) => `more than ${n} tokens were used today`,
+  };
 
   // Simulation: replay recorded calls through an edited copy of the policy.
   let draft = $state(null);
@@ -74,6 +81,23 @@
     'no-longer-asked': 'no longer asked',
   };
 </script>
+
+{#snippet conds(list)}
+  {#each list as c, j}
+    {#if j > 0}and{/if}
+    {#if countText[c.op]}
+      {countText[c.op](c.value)}
+    {:else if c.op.endsWith('after_injection') || c.op.endsWith('tainted_by') || c.op.endsWith('sends_out')}
+      {opText[c.op]}
+    {:else if c.op.endsWith('host_in')}
+      {opText[c.op]} <code>{c.value.split(',').join(', ')}</code>
+    {:else if c.op.endsWith('contains_secret')}
+      {#if c.arg}<code>{c.arg}</code>{:else}any argument{/if} {opText[c.op]}
+    {:else}
+      <code>{c.arg}</code> {opText[c.op] ?? c.op} <code>{c.value}</code>
+    {/if}
+  {/each}
+{/snippet}
 
 {#snippet hits(h, dryRun)}
   {#if h.asked}
@@ -164,21 +188,23 @@
                 <span class="chip">{k}: <span class="mono">{v}</span></span>
               {/each}
             </div>
+            {#if r.after?.length}
+              <div class="when">
+                after
+                {#each r.after as st, j}
+                  {#if j > 0}then{/if}
+                  {#each Object.entries(st.match) as [k, v]}
+                    <span class="chip">{k}: <span class="mono">{v}</span></span>
+                  {/each}
+                  {#if st.when.length}({@render conds(st.when)}){/if}
+                {/each}
+                within {r.within}
+              </div>
+            {/if}
             {#if r.when.length}
               <div class="when">
                 when
-                {#each r.when as c, j}
-                  {#if j > 0}and{/if}
-                  {#if c.op.endsWith('after_injection') || c.op.endsWith('tainted_by') || c.op.endsWith('sends_out')}
-                    {opText[c.op]}
-                  {:else if c.op.endsWith('host_in')}
-                    {opText[c.op]} <code>{c.value.split(',').join(', ')}</code>
-                  {:else if c.op.endsWith('contains_secret')}
-                    {#if c.arg}<code>{c.arg}</code>{:else}any argument{/if} {opText[c.op]}
-                  {:else}
-                    <code>{c.arg}</code> {opText[c.op] ?? c.op} <code>{c.value}</code>
-                  {/if}
-                {/each}
+                {@render conds(r.when)}
               </div>
             {/if}
           </div>

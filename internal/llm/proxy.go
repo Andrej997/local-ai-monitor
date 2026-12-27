@@ -77,6 +77,9 @@ type Config struct {
 	// MaskSecrets replaces the credentials in a request with redaction
 	// marks before it goes upstream (secrets.go).
 	MaskSecrets bool
+	// Usage sums the tokens each model used since a time, for
+	// tokens_today_over; nil: such rules see no usage.
+	Usage func(ctx context.Context, since time.Time) ([]policy.ModelTokens, error)
 }
 
 // Proxy serves /<provider>/... and forwards to the provider's upstream.
@@ -252,6 +255,13 @@ func (p *Proxy) call(w http.ResponseWriter, r *http.Request, prov *provider, pat
 	}
 	if pol.UsesTaint() {
 		req.TaintSeen, req.TaintSource = p.taint.since(sp.TraceID, start)
+	}
+	if pol.UsesTokens() && p.cfg.Usage != nil {
+		usage, err := p.cfg.Usage(r.Context(), policy.DayStart(start))
+		if err != nil {
+			p.cfg.Logf("look up today's tokens: %v", err)
+		}
+		req.TokensToday, req.Time = usage, start
 	}
 	d := policy.Decide(pol, p.cfg.Hook, req)
 	if d.Action == policy.ActionDeny || d.Action == policy.ActionAsk {

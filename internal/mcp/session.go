@@ -43,6 +43,9 @@ type Config struct {
 	// result of a tools/call.
 	InjectionScan bool
 	InjectionWarn bool
+	// Usage sums the tokens each model used since a time, for
+	// tokens_today_over; nil: such rules see no usage.
+	Usage func(ctx context.Context, since time.Time) ([]policy.ModelTokens, error)
 	// OnClientClosed (stdio only) runs after the client closes its side and
 	// the server's stdin has been closed. Used to give the server time to exit.
 	OnClientClosed func()
@@ -63,9 +66,10 @@ type Session struct {
 	pending    map[string]*pending
 	awaiting   map[string]context.CancelFunc // requests waiting for approval, by id
 	clientName string
-	injection  time.Time // when a result last looked like a prompt injection
-	taint      time.Time // when secrets were last read in this session
-	taintSrc   string    // and from where
+	injection  time.Time     // when a result last looked like a prompt injection
+	taint      time.Time     // when secrets were last read in this session
+	taintSrc   string        // and from where
+	history    []policy.Call // calls that ran, oldest first, for sequence, loop and rate rules
 }
 
 type pending struct {
@@ -80,8 +84,9 @@ type pending struct {
 	traceID  string // set by an explicit _meta.traceparent; else the session id
 	parentID string
 
-	dest     string // where a tools/call sends data (policy.Egress.Attr)
-	taintSrc string // the credential source a call reads (policy.SensitiveSource)
+	dest     string   // where a tools/call sends data (policy.Egress.Attr)
+	taintSrc string   // the credential source a call reads (policy.SensitiveSource)
+	steps    []string // sequence steps the call matched (policy.StepsOf)
 
 	args     map[string]any // tools/call arguments, kept only until an approval request is made
 	input    string         // captured content (redacted), "" when capture is off
@@ -381,7 +386,14 @@ func (s *Session) inspect(m *message) (*pending, verdict) {
 		pend.argsHash = event.HashArgs(params.Arguments)
 		req := policy.Request{
 			Kind: policy.KindTool, Server: s.cfg.ServerName, Tool: params.Name, Args: params.Arguments,
-			Client: s.client(), Session: s.cfg.SessionID,
+			Client: s.client(), Session: s.cfg.SessionID, ArgsHash: pend.argsHash, Time: pend.start,
+		}
+		if pol.UsesTokens() && s.cfg.Usage != nil {
+			usage, err := s.cfg.Usage(s.ctx, policy.DayStart(pend.start))
+			if err != nil {
+				s.cfg.Logf("look up today's tokens: %v", err)
+			}
+			req.TokensToday = usage
 		}
 		pend.dest = policy.EgressOf(s.cfg.ServerName, params.Name, params.Arguments).Attr()
 		pend.taintSrc = policy.SensitiveSource(s.cfg.ServerName, params.Name, params.Arguments)
@@ -392,7 +404,13 @@ func (s *Session) inspect(m *message) (*pending, verdict) {
 		if pol.UsesTaint() && !s.taint.IsZero() && time.Since(s.taint) <= policy.TaintWindow {
 			req.TaintSeen, req.TaintSource = true, s.taintSrc
 		}
+		if pol.UsesHistory() {
+			req.History = append([]policy.Call(nil), s.history...)
+		}
 		s.mu.Unlock()
+		if pol.UsesSteps() {
+			pend.steps = pol.StepsOf(req)
+		}
 		pend.decision = policy.Decide(pol, s.cfg.Hook, req)
 		// Redaction rewrites the map, so it runs after the policy has seen it.
 		pend.input = s.cfg.Capture.Value(params.Arguments)
@@ -577,6 +595,11 @@ func (s *Session) processServerMsg(raw []byte) []byte {
 		if m.Result != nil && json.Unmarshal(m.Result, &r) == nil && r.IsError {
 			status, errMsg = event.StatusError, "tool returned isError"
 		}
+		if len(pend.steps) > 0 {
+			attrs["steps"] = policy.StepsAttr(pend.steps)
+		}
+		s.remember(policy.Call{Server: s.cfg.ServerName, Tool: pend.tool, ArgsHash: pend.argsHash,
+			Failed: status == event.StatusError, Time: pend.start, Steps: pend.steps})
 	case "tools/list":
 		if m.Result != nil {
 			if names := toolNames(m.Result); names != nil {
@@ -604,6 +627,25 @@ func (s *Session) processServerMsg(raw []byte) []byte {
 	policyHit := pend.decision.Action == policy.ActionDeny || pend.decision.Action == policy.ActionAsk
 	s.emitWith(pend, status, errMsg, attrs, output, policyHit)
 	return out
+}
+
+// remember adds a call that ran to the session's history, in start order,
+// keeping at most policy.HistoryLimit calls of the last policy.HistoryWindow.
+func (s *Session) remember(c policy.Call) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := len(s.history)
+	for i > 0 && s.history[i-1].Time.After(c.Time) {
+		i--
+	}
+	s.history = append(s.history, policy.Call{})
+	copy(s.history[i+1:], s.history[i:])
+	s.history[i] = c
+	cut := 0
+	for cut < len(s.history) && (len(s.history)-cut > policy.HistoryLimit || c.Time.Sub(s.history[cut].Time) > policy.HistoryWindow) {
+		cut++
+	}
+	s.history = s.history[cut:]
 }
 
 // appendWarning adds a text item to the content of a tools/call result, so

@@ -121,6 +121,7 @@ func runServe(args []string) int {
 	logf("%s", versionLine())
 	defer bridge.Close(exts.Audit)
 	st, err := sqlite.Open(config.DBPath())
+	var usage func(context.Context, time.Time) ([]policy.ModelTokens, error) // for tokens_today_over
 	if err != nil {
 		logf("cannot open the event store (%v); calls are still checked, but not recorded, and calls under an ask rule are denied", err)
 		st = nil
@@ -130,6 +131,7 @@ func runServe(args []string) int {
 		}
 	} else {
 		defer st.Close()
+		usage = st.TokensSince
 		writer = pipeline.NewAsyncWriter(&bridge.Inserter{Store: st, Sinks: exts.Audit, Logf: logf}, 4096, logf)
 		sink = writer
 		linker := &correlate.Linker{Store: st, Logf: logf}
@@ -162,6 +164,7 @@ func runServe(args []string) int {
 
 		InjectionScan: settings.InjectionScan,
 		InjectionWarn: settings.InjectionWarn,
+		Usage:         usage,
 	})
 
 	apiSrv := &api.Server{
@@ -194,7 +197,7 @@ func runServe(args []string) int {
 	llmProxy := llm.New(llm.Config{Upstreams: upstreams, Policy: watcher.Current, Sink: sink, Logf: logf,
 		Capture: promptCapture, Approver: approver, Hook: hook, State: exts.State,
 		InjectionScan: settings.InjectionScan, InjectionWarn: settings.InjectionWarn,
-		MaskSecrets: settings.MaskSecrets})
+		MaskSecrets: settings.MaskSecrets, Usage: usage})
 
 	mux := http.NewServeMux()
 	mux.Handle(mcp.RoutePrefix, proxy)

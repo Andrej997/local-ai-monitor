@@ -60,6 +60,10 @@ type Rule struct {
 	Match  Match
 	When   []Condition
 	Action Action
+	// After makes the rule a sequence: it applies only when these earlier
+	// calls happened in the session, in order, within Within (history.go).
+	After  []Step
+	Within Window
 }
 
 // Match selects requests by glob patterns; an empty field matches anything.
@@ -101,6 +105,17 @@ type Request struct {
 	// kind ("[REDACTED:github-token]") counts as a secret.
 	ArgsUnknown bool
 	Redacted    bool
+
+	// For sequences, loops, rates and budgets (history.go), set by callers
+	// only when the policy uses them (UsesHistory, UsesTokens):
+	// ArgsHash identifies the arguments (event.HashArgs); Time is when the
+	// call is made (zero: now); History is the session's earlier calls that
+	// ran, oldest first; TokensToday is the tokens each model used since
+	// DayStart.
+	ArgsHash    string
+	Time        time.Time
+	History     []Call
+	TokensToday []ModelTokens
 }
 
 // InjectionWindow is how long after a suspicious tool result the condition
@@ -170,6 +185,14 @@ func (p *Policy) Evaluate(r Request) Decision {
 		if !rule.appliesTo(r.Kind) || !rule.Match.matches(r) {
 			continue
 		}
+		var chain string
+		if len(rule.After) > 0 {
+			ok, note := rule.chainHolds(r)
+			if !ok {
+				continue
+			}
+			chain = note
+		}
 		if r.ArgsUnknown && rule.testsArgs() {
 			d := p.decide(rule.Action, rule.Name)
 			d.Unknown = true
@@ -178,6 +201,13 @@ func (p *Policy) Evaluate(r Request) Decision {
 		holds, note := rule.conditionsHoldNote(r)
 		if !holds {
 			continue
+		}
+		if chain != "" {
+			if note != "" {
+				note = chain + "; " + note
+			} else {
+				note = chain
+			}
 		}
 		d := p.decide(rule.Action, rule.Name)
 		d.Detail = note
@@ -249,7 +279,7 @@ func (p *Policy) ToolStatus(server, tool string) (state string, rules []string) 
 		if !rule.appliesTo(req.Kind) || !rule.Match.matches(req) {
 			continue
 		}
-		if len(rule.When) > 0 {
+		if rule.conditional() {
 			rules = append(rules, rule.Name)
 			continue
 		}
@@ -277,7 +307,7 @@ func (p *Policy) alwaysDenied(server, tool string) (bool, string) {
 		if !rule.appliesTo(req.Kind) || !rule.Match.matches(req) {
 			continue
 		}
-		if len(rule.When) > 0 {
+		if rule.conditional() {
 			if rule.Action != ActionDeny {
 				return false, "" // some calls may be allowed (or approved)
 			}
@@ -287,6 +317,9 @@ func (p *Policy) alwaysDenied(server, tool string) (bool, string) {
 	}
 	return p.Default == ActionDeny, ""
 }
+
+// conditional reports whether the rule depends on more than the tool name.
+func (r Rule) conditional() bool { return len(r.When) > 0 || len(r.After) > 0 }
 
 func (r Rule) appliesTo(k Kind) bool {
 	m := r.Match
@@ -352,6 +385,14 @@ func (p *Policy) usesOp(op string) bool {
 func (r Rule) conditionsHoldNote(req Request) (bool, string) {
 	var notes []string
 	for _, c := range r.When {
+		if tokenOps[c.Op] {
+			holds, note := r.tokensOver(c, req)
+			if !holds {
+				return false, ""
+			}
+			notes = append(notes, note)
+			continue
+		}
 		holds, known, note := c.evalNote(req)
 		if !known {
 			holds = r.Action == ActionDeny

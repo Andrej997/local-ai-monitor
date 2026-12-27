@@ -16,6 +16,8 @@ import (
 )
 
 // Condition tests one argument of a tool call: `{arg: path, not_path_under: "~/projects"}`.
+// repeats, repeats_failed, calls_per_minute_over and tokens_today_over
+// test the session's earlier calls and the day's usage (history.go).
 // contains_secret may leave out arg to test every argument: `{contains_secret: true}`.
 // after_injection and tainted_by test the session, not the arguments:
 // `{after_injection: true}`, `{tainted_by: secrets}`. sends_out, host_in
@@ -38,13 +40,16 @@ var knownOps = map[string]bool{
 	"tainted_by": true, "not_tainted_by": true,
 	"sends_out": true, "not_sends_out": true,
 	"host_in": true, "not_host_in": true,
+	"repeats": true, "repeats_failed": true,
+	"calls_per_minute_over": true, "tokens_today_over": true,
 }
 
 // flagOps take only the value true, and need no arg (contains_secret may have one).
 var flagOps = map[string]bool{"contains_secret": true, "after_injection": true, "sends_out": true}
 
 // noArgOps test the call or the session as a whole: they take no arg.
-var noArgOps = map[string]bool{"after_injection": true, "tainted_by": true, "sends_out": true, "host_in": true}
+var noArgOps = map[string]bool{"after_injection": true, "tainted_by": true, "sends_out": true, "host_in": true,
+	"repeats": true, "repeats_failed": true, "calls_per_minute_over": true, "tokens_today_over": true}
 
 // taintKinds are the values of tainted_by.
 var taintKinds = map[string]bool{TaintSecrets: true}
@@ -55,10 +60,12 @@ var caseInsensitiveFS = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 
 func (c Condition) negated() bool { return strings.HasPrefix(c.Op, "not_") }
 
-// sessionOnly reports whether the condition looks at the session rather than the arguments.
+// sessionOnly reports whether the condition looks at the session (or the
+// day's usage) rather than the arguments. repeats compares the hash of the
+// arguments, which is kept even when the arguments are not.
 func (c Condition) sessionOnly() bool {
 	base := strings.TrimPrefix(c.Op, "not_")
-	return base == "after_injection" || base == "tainted_by"
+	return base == "after_injection" || base == "tainted_by" || historyOps[base] || tokenOps[base]
 }
 
 // eval returns whether the condition holds and whether that answer is known.
@@ -73,6 +80,10 @@ func (c Condition) eval(args map[string]any) (holds, known bool) {
 // condition found something (the kinds of secrets).
 func (c Condition) evalNote(r Request) (holds, known bool, note string) {
 	args := r.Args
+	if historyOps[c.Op] {
+		holds, note = c.evalHistory(r)
+		return holds, true, note
+	}
 	switch strings.TrimPrefix(c.Op, "not_") {
 	case "after_injection":
 		if r.InjectionSeen && !c.negated() {

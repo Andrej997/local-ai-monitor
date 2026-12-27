@@ -151,7 +151,7 @@ func (h *Handler) Pre(ctx context.Context, in Input) *Output {
 		return decision("deny", "Blocked by monitor: "+reason)
 	}
 	req := policy.Request{Kind: policy.KindTool, Server: server, Tool: tool, Args: args,
-		Client: Client, Session: in.SessionID}
+		Client: Client, Session: in.SessionID, ArgsHash: sp.ArgsHash, Time: sp.Start}
 	if pol.UsesInjection() && h.Store != nil {
 		seen, err := h.Store.InjectionSince(ctx, in.SessionID, h.now().Add(-policy.InjectionWindow))
 		if err != nil {
@@ -165,6 +165,25 @@ func (h *Handler) Pre(ctx context.Context, in Input) *Output {
 			h.logf("look up secrets read earlier: %v", err)
 		}
 		req.TaintSeen, req.TaintSource = seen, source
+	}
+	if pol.UsesHistory() && h.Store != nil {
+		hist, err := h.Store.SessionHistory(ctx, in.SessionID, sp.Start.Add(-policy.HistoryWindow), policy.HistoryLimit)
+		if err != nil {
+			h.logf("look up earlier calls: %v", err)
+		}
+		req.History = hist
+	}
+	if pol.UsesTokens() && h.Store != nil {
+		usage, err := h.Store.TokensSince(ctx, policy.DayStart(sp.Start))
+		if err != nil {
+			h.logf("look up today's tokens: %v", err)
+		}
+		req.TokensToday = usage
+	}
+	if pol.UsesSteps() {
+		if steps := pol.StepsOf(req); len(steps) > 0 {
+			sp.Attrs["steps"] = policy.StepsAttr(steps)
+		}
 	}
 	d := policy.Decide(pol, h.Hook, req)
 	sp.PolicyRule, sp.PolicyAction, sp.PolicyEnforced = d.Rule, string(d.Action), d.Enforced

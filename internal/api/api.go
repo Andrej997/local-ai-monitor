@@ -556,7 +556,17 @@ type Rule struct {
 	Action string            `json:"action"`
 	Match  map[string]string `json:"match"`
 	When   []Condition       `json:"when"`
-	Hits   Hits              `json:"hits"`
+	// After and Within: a sequence rule's earlier steps and their window
+	// ("5 calls", "30m").
+	After  []Step `json:"after,omitempty"`
+	Within string `json:"within,omitempty"`
+	Hits   Hits   `json:"hits"`
+}
+
+// Step is the JSON form of one earlier call of a sequence rule.
+type Step struct {
+	Match map[string]string `json:"match"`
+	When  []Condition       `json:"when"`
 }
 
 // Condition is the JSON form of a rule condition.
@@ -593,20 +603,33 @@ func (s *Server) policy(w http.ResponseWriter, r *http.Request) {
 		last := h.Last
 		return Hits{Blocked: h.Blocked, WouldBlock: h.WouldBlock, Asked: h.Asked, Approved: h.Approved, Last: &last}
 	}
-	rules := make([]Rule, 0, len(p.Rules))
-	for _, rl := range p.Rules {
+	matchOf := func(mt policy.Match) map[string]string {
 		m := map[string]string{}
-		for k, v := range map[string]string{"server": rl.Match.Server, "tool": rl.Match.Tool,
-			"resource": rl.Match.Resource, "provider": rl.Match.Provider, "model": rl.Match.Model} {
+		for k, v := range map[string]string{"server": mt.Server, "tool": mt.Tool,
+			"resource": mt.Resource, "provider": mt.Provider, "model": mt.Model} {
 			if v != "" {
 				m[k] = v
 			}
 		}
-		conds := make([]Condition, 0, len(rl.When))
-		for _, c := range rl.When {
+		return m
+	}
+	condsOf := func(cs []policy.Condition) []Condition {
+		conds := make([]Condition, 0, len(cs))
+		for _, c := range cs {
 			conds = append(conds, Condition{Arg: c.Arg, Op: c.Op, Value: c.Value})
 		}
-		rules = append(rules, Rule{Name: rl.Name, Action: string(rl.Action), Match: m, When: conds, Hits: toHits(rl.Name)})
+		return conds
+	}
+	rules := make([]Rule, 0, len(p.Rules))
+	for _, rl := range p.Rules {
+		out := Rule{Name: rl.Name, Action: string(rl.Action), Match: matchOf(rl.Match), When: condsOf(rl.When), Hits: toHits(rl.Name)}
+		for _, st := range rl.After {
+			out.After = append(out.After, Step{Match: matchOf(st.Match), When: condsOf(st.When)})
+		}
+		if len(rl.After) > 0 {
+			out.Within = rl.Within.String()
+		}
+		rules = append(rules, out)
 	}
 	text, statErr := readPolicyText(s.Info.PolicyPath)
 	writeJSON(w, map[string]any{

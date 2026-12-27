@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -30,6 +31,13 @@ type rawRule struct {
 	Match  rawMatch  `yaml:"match"`
 	When   yaml.Node `yaml:"when"`
 	Action string    `yaml:"action"`
+	After  []rawStep `yaml:"after"`
+	Within yaml.Node `yaml:"within"`
+}
+
+type rawStep struct {
+	Match rawMatch  `yaml:"match"`
+	When  yaml.Node `yaml:"when"`
 }
 
 type rawMatch struct {
@@ -193,6 +201,9 @@ func parseRule(rr rawRule) (Rule, error) {
 	llm := m.Provider != "" || m.Model != ""
 	argConds := false
 	for _, c := range conds {
+		if historyOps[c.Op] && (llm || m.Resource != "") {
+			return r, fmt.Errorf("when: %s counts earlier tool calls of the session, so it needs a tool or server match", c.Op)
+		}
 		if c.sessionOnly() || (llm && c.Op == "contains_secret" && c.Arg == "") || (llm && c.Op == "not_contains_secret" && c.Arg == "") {
 			continue
 		}
@@ -200,12 +211,75 @@ func parseRule(rr rawRule) (Rule, error) {
 	}
 	if argConds && m.Tool == "" && m.Server == "" {
 		if llm {
-			return r, errors.New("when: an LLM rule can test contains_secret (without arg), after_injection and tainted_by; the other conditions test tool arguments")
+			return r, errors.New("when: an LLM rule can test contains_secret (without arg), after_injection, tainted_by and tokens_today_over; the other conditions test tool arguments")
 		}
 		return r, errors.New("when: conditions test tool arguments, so the rule needs a tool or server match")
 	}
 	r.When = conds
+	if err := parseSequence(&r, rr); err != nil {
+		return r, err
+	}
 	return r, nil
+}
+
+// parseSequence reads `after:` and `within:` (history.go).
+func parseSequence(r *Rule, rr rawRule) error {
+	if len(rr.After) == 0 {
+		if rr.Within.Kind != 0 {
+			return errors.New("within: only a rule with `after:` has a window")
+		}
+		return nil
+	}
+	m := r.Match
+	if m.Provider != "" || m.Model != "" || m.Resource != "" {
+		return errors.New("after: a sequence ends with a tool call, so the rule needs a tool or server match")
+	}
+	if strings.Contains(r.Name, ",") {
+		return errors.New("name: a rule with `after:` cannot have a comma in its name")
+	}
+	for i, rs := range rr.After {
+		st := Step{Match: Match(rs.Match)}
+		if st.Match.Tool == "" && st.Match.Server == "" {
+			return fmt.Errorf("after step %d: match needs a tool or server", i+1)
+		}
+		if st.Match.Resource != "" || st.Match.Provider != "" || st.Match.Model != "" {
+			return fmt.Errorf("after step %d: a step matches tool calls only (tool, server)", i+1)
+		}
+		conds, err := parseWhen(rs.When)
+		if err != nil {
+			return fmt.Errorf("after step %d: when: %w", i+1, err)
+		}
+		for _, c := range conds {
+			if historyOps[c.Op] || tokenOps[c.Op] {
+				return fmt.Errorf("after step %d: when: %s cannot be used in a step", i+1, c.Op)
+			}
+		}
+		st.When = conds
+		r.After = append(r.After, st)
+	}
+	r.Within = Window{Calls: DefaultWithin}
+	switch w := rr.Within; w.Kind {
+	case 0:
+	case yaml.ScalarNode:
+		if n, err := parseCount(w.Value); err == nil {
+			if n > MaxWithinCalls {
+				return fmt.Errorf("within: at most %d calls (or give a time, e.g. 30m)", MaxWithinCalls)
+			}
+			r.Within = Window{Calls: int(n)}
+			break
+		}
+		d, err := time.ParseDuration(w.Value)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("within: %q must be a number of calls (e.g. 5) or a time (e.g. 30m)", w.Value)
+		}
+		if d > HistoryWindow {
+			return fmt.Errorf("within: at most %s", HistoryWindow)
+		}
+		r.Within = Window{Dur: d}
+	default:
+		return fmt.Errorf("line %d: within: expected a number of calls or a time", w.Line)
+	}
+	return nil
 }
 
 func parseWhen(n yaml.Node) ([]Condition, error) {
@@ -288,11 +362,16 @@ func parseCondition(kv map[string]string) (Condition, error) {
 	case noArgOps[base] && c.Arg != "":
 		return c, fmt.Errorf("%s tests the whole call or session, not one argument: leave out `arg`", c.Op)
 	case !noArgOps[base] && base != "contains_secret" && c.Arg == "":
-		return c, errors.New("condition needs `arg` (contains_secret, after_injection, tainted_by, sends_out and host_in leave it out)")
+		return c, errors.New("condition needs `arg` (contains_secret and the operators that test the whole call, the session or the day leave it out)")
 	case base == "tainted_by" && !taintKinds[c.Value]:
 		return c, fmt.Errorf("%s: unknown kind %q (known: %s)", c.Op, c.Value, TaintSecrets)
 	case base == "host_in" && len(hostList(c.Value)) == 0:
 		return c, fmt.Errorf("%s: give a host or a list of hosts, e.g. [github.com, \"*.npmjs.org\"]", c.Op)
+	}
+	if countOps[c.Op] {
+		if _, err := parseCount(c.Value); err != nil {
+			return c, fmt.Errorf("%s: %w", c.Op, err)
+		}
 	}
 
 	switch strings.TrimPrefix(c.Op, "not_") {
