@@ -23,9 +23,11 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Andrej997/local-ai-monitor/internal/event"
@@ -244,7 +246,30 @@ func (s *Server) filter(r *http.Request) sqlite.Filter {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	return sqlite.Filter{Server: q.Get("server"), Status: q.Get("status"), Search: q.Get("q"), Kind: q.Get("kind"), Limit: limit}
+	before, _ := strconv.ParseInt(q.Get("before_id"), 10, 64)
+	since, until := timeRange(q)
+	return sqlite.Filter{Server: q.Get("server"), Status: q.Get("status"), Search: q.Get("q"), Kind: q.Get("kind"),
+		Since: since, Until: until, BeforeID: before, Limit: limit}
+}
+
+// timeRange reads since and until: RFC 3339 or Unix milliseconds. A value
+// that does not parse leaves that end open.
+func timeRange(q url.Values) (since, until time.Time) {
+	return parseTime(q.Get("since")), parseTime(q.Get("until"))
+}
+
+func parseTime(v string) time.Time {
+	if v == "" {
+		return time.Time{}
+	}
+	if ms, err := strconv.ParseInt(v, 10, 64); err == nil {
+		return time.UnixMilli(ms)
+	}
+	// An unescaped "+" of a time zone arrives as a space.
+	if t, err := time.Parse(time.RFC3339, strings.ReplaceAll(v, " ", "+")); err == nil {
+		return t
+	}
+	return time.Time{}
 }
 
 // spans returns the newest matching requests, newest first.
@@ -402,13 +427,23 @@ func (s *Server) trace(w http.ResponseWriter, r *http.Request) {
 
 // ---- stats ----
 
+// stats counts the last 24 hours, and with since or until also that range.
 func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	c, err := s.Store.CountsSince(r.Context(), time.Now().Add(-24*time.Hour))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, map[string]any{"last_24h": c})
+	out := map[string]any{"last_24h": c}
+	if since, until := timeRange(r.URL.Query()); !since.IsZero() || !until.IsZero() {
+		rc, err := s.Store.CountsBetween(r.Context(), since, until)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		out["range"] = rc
+	}
+	writeJSON(w, out)
 }
 
 // ---- tools inventory ----

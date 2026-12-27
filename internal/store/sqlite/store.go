@@ -221,8 +221,9 @@ func (s *Store) Insert(ctx context.Context, spans []*event.Span) error {
 
 // Filter selects spans for Query.
 type Filter struct {
-	// Follow returns rows with id > AfterID, oldest first. Otherwise Query
-	// returns the newest Limit rows.
+	// Follow returns rows with id > AfterID, in the order they were
+	// recorded. Otherwise Query returns the Limit rows that started last.
+	// A row is recorded when its call ends, so the two orders can differ.
 	Follow     bool
 	AfterID    int64
 	Server     string // exact server name
@@ -230,7 +231,10 @@ type Filter struct {
 	Status     string // ok | blocked | would-block | error | redacted (content had values redacted) | injection (result looked like a prompt injection)
 	Search     string // substring of server, method, tool, resource or model
 	Kind       string // "llm" or "mcp": only spans of that layer
-	Limit      int
+	// Since and Until bound the start time (Until exclusive); zero: open.
+	Since, Until time.Time
+	BeforeID     int64 // only rows that started before this row: the next page back
+	Limit        int
 }
 
 // Row is a stored span with its row id.
@@ -258,6 +262,18 @@ func (s *Store) Query(ctx context.Context, f Filter) ([]Row, error) {
 	if f.Follow {
 		where += " AND id > ?"
 		args = append(args, f.AfterID)
+	}
+	if f.BeforeID > 0 {
+		where += " AND (start_ns, id) < (SELECT start_ns, id FROM spans WHERE id = ?)"
+		args = append(args, f.BeforeID)
+	}
+	if !f.Since.IsZero() {
+		where += " AND start_ns >= ?"
+		args = append(args, f.Since.UnixNano())
+	}
+	if !f.Until.IsZero() {
+		where += " AND start_ns < ?"
+		args = append(args, f.Until.UnixNano())
 	}
 	if f.Server != "" {
 		where += " AND server = ?"
@@ -291,18 +307,18 @@ func (s *Store) Query(ctx context.Context, f Filter) ([]Row, error) {
 	case "mcp":
 		where += " AND kind LIKE 'mcp.%'"
 	}
-	order := "DESC" // newest N, reversed below
+	order := "start_ns DESC, id DESC" // newest N, reversed below
 	if f.Follow {
-		order = "ASC"
+		order = "id ASC"
 	}
 	args = append(args, f.Limit)
 
 	out, err := s.scan(ctx,
-		`SELECT id, `+selectCols+` FROM spans WHERE `+where+` ORDER BY id `+order+` LIMIT ?`, args...)
+		`SELECT id, `+selectCols+` FROM spans WHERE `+where+` ORDER BY `+order+` LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
-	if order == "DESC" {
+	if !f.Follow {
 		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 			out[i], out[j] = out[j], out[i]
 		}

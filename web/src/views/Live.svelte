@@ -6,7 +6,48 @@
   import Icon from '../lib/Icon.svelte';
   import SpanDetail from '../lib/SpanDetail.svelte';
 
-  const MAX_ROWS = 500;
+  const MAX_ROWS = 5000;
+  const PAGE = 200;
+
+  // Time range. Relative ranges follow new requests live; a custom range
+  // that ends in the past is history: no live updates.
+  const ranges = [
+    { id: '1h', label: 'Last hour', tile: 'last hour', ms: 3600e3 },
+    { id: '24h', label: 'Last 24 hours', tile: 'last 24 h', ms: 86400e3 },
+    { id: '7d', label: 'Last 7 days', tile: 'last 7 days', ms: 7 * 86400e3 },
+    { id: '30d', label: 'Last 30 days', tile: 'last 30 days', ms: 30 * 86400e3 },
+    { id: 'all', label: 'Everything stored', tile: 'all stored' },
+    { id: 'custom', label: 'Custom range…', tile: 'in range' },
+  ];
+  let range = $state('24h');
+  let from = $state(''); // datetime-local values, for the custom range
+  let to = $state('');
+  let rangeDef = $derived(ranges.find((r) => r.id === range));
+
+  // localInput formats a time for <input type="datetime-local">.
+  function localInput(ms) {
+    const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60e3);
+    return d.toISOString().slice(0, 16);
+  }
+  function pickRange(id) {
+    if (id === 'custom' && !from) {
+      from = localInput(Date.now() - 86400e3);
+      to = localInput(Date.now());
+    }
+    range = id;
+  }
+  // bounds returns the since/until query values (Unix ms) of the range now.
+  function bounds() {
+    if (rangeDef.ms) return { since: Date.now() - rangeDef.ms };
+    if (range === 'custom') {
+      const s = from ? new Date(from).getTime() : NaN;
+      const u = to ? new Date(to).getTime() + 59999 : NaN; // the whole last minute
+      return { since: isNaN(s) ? undefined : s, until: isNaN(u) ? undefined : u };
+    }
+    return {};
+  }
+  let past = $derived(range === 'custom' && !!to && new Date(to).getTime() + 59999 < Date.now());
+  let badRange = $derived(range === 'custom' && !!from && !!to && new Date(from) > new Date(to));
 
   // Each tile filters the table by its status; clicking the active one
   // shows everything again.
@@ -17,14 +58,6 @@
     { key: 'errors', label: 'Errors', icon: 'error', filter: 'error' },
     { key: 'redacted', label: 'Values redacted', icon: 'redacted', filter: 'redacted' },
     { key: 'injection', label: 'Possible injection', icon: 'injection', filter: 'injection' },
-  ];
-  const statusFilters = [
-    { id: '', label: 'All' },
-    { id: 'blocked', label: 'Blocked' },
-    { id: 'would-block', label: 'Would block' },
-    { id: 'error', label: 'Errors' },
-    { id: 'redacted', label: 'Redacted' },
-    { id: 'injection', label: 'Injection' },
   ];
   function pickTile(t) {
     status = status === t.filter ? '' : t.filter;
@@ -46,6 +79,8 @@
   let selected = $state(null);
 
   let filtered = $derived(query !== '' || server !== '' || status !== '' || kind !== '');
+  let more = $state(false); // the last page was full: older rows may exist
+  let loadingOlder = $state(false);
 
   // Debounce the search box.
   $effect(() => {
@@ -54,21 +89,31 @@
     return () => clearTimeout(t);
   });
 
-  // Load the newest rows, then follow new ones. Re-runs when a filter changes.
+  // Load the newest rows of the range, then follow new ones unless the range
+  // is history. Re-runs when a filter or the range changes.
   $effect(() => {
     const params = { server, status, q: query, kind };
+    const win = bounds();
+    const live = !past;
+    if (badRange) {
+      rows = [];
+      more = false;
+      conn = 'history'; // nothing is loaded or followed
+      return;
+    }
     let close = () => {};
     let cancelled = false;
-    conn = 'connecting';
+    conn = live ? 'connecting' : 'history';
     (async () => {
       try {
-        const data = await get('spans', { ...params, limit: 200 });
+        const data = await get('spans', { ...params, ...win, limit: PAGE });
         if (cancelled) return;
         rows = data;
+        more = data.length === PAGE;
         queued = [];
         error = '';
         loaded = true;
-        close = stream({ ...params, after_id: data.length ? data[0].id : undefined }, onSpan, (s) => (conn = s));
+        if (live) close = stream({ ...params, since: win.since, after_id: data.length ? Math.max(...data.map((r) => r.id)) : undefined }, onSpan, (s) => (conn = s));
       } catch (e) {
         if (!cancelled) error = e.message;
       }
@@ -85,8 +130,17 @@
       return;
     }
     if (rows.some((r) => r.id === s.id)) return;
-    rows = [s, ...rows].slice(0, MAX_ROWS);
+    rows = placed(rows, s).slice(0, MAX_ROWS);
     ping();
+  }
+
+  // placed puts a row where its start time belongs (rows are newest first):
+  // a call is recorded when it ends, so one that ran long arrives after
+  // calls that started later.
+  function placed(list, s) {
+    const t = new Date(s.time).getTime();
+    const i = list.findIndex((r) => new Date(r.time).getTime() <= t);
+    return i < 0 ? [...list, s] : [...list.slice(0, i), s, ...list.slice(i)];
   }
 
   // The live dot pings once for each new request (restarting the animation).
@@ -101,10 +155,28 @@
     });
   }
 
+  // loadOlder fetches the page before the oldest row shown.
+  async function loadOlder() {
+    if (!rows.length || loadingOlder) return;
+    loadingOlder = true;
+    try {
+      const older = await get('spans', {
+        server, status, q: query, kind, ...bounds(), before_id: rows[rows.length - 1].id, limit: PAGE,
+      });
+      const seen = new Set(rows.map((r) => r.id));
+      rows = [...rows, ...older.filter((r) => !seen.has(r.id))];
+      more = older.length === PAGE;
+    } catch (e) {
+      error = e.message;
+    } finally {
+      loadingOlder = false;
+    }
+  }
+
   function togglePause() {
     if (paused) {
       const seen = new Set(rows.map((r) => r.id));
-      rows = [...queued.filter((r) => !seen.has(r.id)), ...rows].slice(0, MAX_ROWS);
+      rows = queued.filter((r) => !seen.has(r.id)).reduce(placed, rows).slice(0, MAX_ROWS);
       queued = [];
     }
     paused = !paused;
@@ -112,14 +184,15 @@
 
   async function refresh() {
     try {
-      const [s, t] = await Promise.all([get('stats'), get('tools')]);
-      stats = s.last_24h;
+      const [s, t] = await Promise.all([get('stats', range === '24h' ? {} : bounds()), get('tools')]);
+      stats = s.range ?? s.last_24h;
       servers = t.map((x) => x.name);
     } catch {
       /* the header shows when the server is unreachable */
     }
   }
   $effect(() => {
+    void [range, from, to]; // refresh at once when the range changes
     refresh();
     const t = setInterval(refresh, 5000);
     return () => clearInterval(t);
@@ -131,7 +204,7 @@
   }
 </script>
 
-<section class="tiles" aria-label="Last 24 hours">
+<section class="tiles" aria-label={`Counts, ${rangeDef.tile}`}>
   {#each tiles as t}
     <button
       class="tile"
@@ -140,7 +213,7 @@
       title={t.filter ? `Show only: ${t.label.toLowerCase()}` : 'Show all requests'}
       onclick={() => pickTile(t)}
     >
-      <span class="label">{#if t.icon}<Icon kind={t.icon} />{/if}{t.label}</span>
+      <span class="label">{#if t.icon}<Icon kind={t.icon} />{/if}{t.key === 'total' ? `Requests, ${rangeDef.tile}` : t.label}</span>
       <span class="value">{stats ? fmtCount(stats[t.key]) : '–'}</span>
     </button>
   {/each}
@@ -159,19 +232,33 @@
       <option value={s}>{s}</option>
     {/each}
   </select>
-  <div class="segmented" role="group" aria-label="Status">
-    {#each statusFilters as f}
-      <button class:on={status === f.id} aria-pressed={status === f.id} onclick={() => (status = f.id)}>{f.label}</button>
-    {/each}
-  </div>
+  <select value={range} onchange={(e) => pickRange(e.currentTarget.value)} aria-label="Time range">
+    {#each ranges as r}<option value={r.id}>{r.label}</option>{/each}
+  </select>
   <span class="spacer"></span>
-  <span class="conn" class:live={conn === 'open' && !paused} class:ping={pinged}>
-    {#if conn !== 'open'}Reconnecting…{:else if paused}Paused{:else}Live{/if}
+  <span class="conn" title={past ? 'Requests in this range, without live updates' : undefined} class:live={conn === 'open' && !paused} class:ping={pinged}>
+    {#if conn === 'history'}History{:else if conn !== 'open'}Reconnecting…{:else if paused}Paused{:else}Live{/if}
   </span>
-  <button onclick={togglePause}>
-    {#if paused}Resume{#if queued.length} ({queued.length} new){/if}{:else}Pause{/if}
-  </button>
+  {#if conn !== 'history'}
+    <button onclick={togglePause}>
+      {#if paused}Resume{#if queued.length} ({queued.length} new){/if}{:else}Pause{/if}
+    </button>
+  {/if}
 </div>
+
+{#if range === 'custom'}
+  <div class="toolbar range-custom">
+    <label class="range-field">From <input type="datetime-local" bind:value={from} max={to || undefined} /></label>
+    <label class="range-field">To <input type="datetime-local" bind:value={to} min={from || undefined} /></label>
+    {#if to}<button class="quiet" onclick={() => (to = '')} title="Leave the end open and follow new requests live">Until now</button>{/if}
+    {#if past}<span class="range-note">History: requests in this range, without live updates.</span>
+    {:else}<span class="range-note">Open-ended: new requests appear live.</span>{/if}
+  </div>
+{/if}
+
+{#if badRange}
+  <p class="range-note bad">“From” is after “To”: pick an earlier start.</p>
+{/if}
 
 {#if error}
   <div class="banner bad"><Icon kind="error" /><div>Cannot load requests: {error}</div></div>
@@ -181,7 +268,10 @@
   <div class="empty">
     {#if filtered}
       <strong>No requests match these filters</strong>
-      New matching requests appear here as they happen.
+      {#if past}Nothing in this range matches.{:else}New matching requests appear here as they happen.{/if}
+    {:else if range !== '24h' && range !== 'all'}
+      <strong>No requests in this range</strong>
+      {#if past}Pick another range, or click “Until now” to follow new requests.{:else}New requests appear here as they happen.{/if}
     {:else}
       <strong>No traffic yet</strong>
       Run <code>monitor install</code> and restart your MCP client: its tool calls appear here live.<br />
@@ -237,6 +327,10 @@
         {/each}
       </tbody>
     </table>
+  </div>
+  <div class="more-bar">
+    <span class="muted">{fmtCount(rows.length)} {rows.length === 1 ? 'request' : 'requests'} shown, newest first</span>
+    {#if more}<button onclick={loadOlder} disabled={loadingOlder}>{loadingOlder ? 'Loading…' : 'Load older'}</button>{/if}
   </div>
 {/if}
 

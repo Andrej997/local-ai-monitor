@@ -1,6 +1,18 @@
 <!-- Copyright (c) 2026 Andrej Kaločanj Mohači
      SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  // Back to top: a floating button once the page is scrolled down a screen.
+  let scrolled = $state(false);
+  $effect(() => {
+    const on = () => (scrolled = scrollY > Math.min(600, innerHeight * 0.75));
+    on();
+    addEventListener('scroll', on, { passive: true });
+    return () => removeEventListener('scroll', on);
+  });
+  function toTop() {
+    const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'auto' });
+  }
   import Live from './views/Live.svelte';
   import Tools from './views/Tools.svelte';
   import Policy from './views/Policy.svelte';
@@ -139,3 +151,8 @@
     <Policy />
   {/if}
 </main>
+
+<button class="up" class:show={scrolled} onclick={toTop} aria-label="Back to top" title="Back to top">
+  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5"
+    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+</button>

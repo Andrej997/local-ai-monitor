@@ -29,7 +29,7 @@ It is a single Go binary with a local web UI. No account, no cloud, no telemetry
 - **LLM proxy** for the Anthropic and OpenAI APIs (and OpenAI-compatible ones such as Ollama or vLLM): model, tokens and the tools each response asked for, streamed through without delay.
 - **Request paths:** LLM calls and the tool calls they caused, linked into one trace per agent task, with a waterfall view.
 - **Private by default:** only metadata is stored. Content capture is opt-in, and then always redacted: API keys, passwords, e-mail addresses, card numbers, IBANs, and special categories of personal data (health, religion, …) through language packs you can extend.
-- **Local web UI:** live feed, request paths, tools inventory, policy hit counts, a built-in guide, light and dark theme. `monitor tail` for the terminal.
+- **Local web UI:** live feed with a time range for going back through history, request paths, tools inventory, policy hit counts, a built-in guide, light and dark theme. `monitor tail` for the terminal.
 - **OpenTelemetry export** (OTLP/HTTP, GenAI conventions) to Jaeger, Grafana Tempo, Langfuse and others. Captured content is never exported.
 
 ## Install
@@ -322,7 +322,7 @@ The UI is embedded in the binary. It has four views and a built-in **Guide** (wh
 
 Calls waiting for approval appear above every view. Like the proxy, the API accepts only local requests. The UI is served with a strict Content-Security-Policy.
 
-The API under `/api/v1/` is GET only, except the decision on a call that awaits approval (see *Ask before running*) and the policy simulation, a POST that carries a draft policy and changes nothing.
+`GET /api/v1/spans` takes `since` and `until` (Unix milliseconds or RFC 3339) and `before_id` for the next page back; `GET /api/v1/stats` with `since`/`until` adds the counts of that range. The API under `/api/v1/` is GET only, except the decision on a call that awaits approval (see *Ask before running*) and the policy simulation, a POST that carries a draft policy and changes nothing.
 
 ## Watch from the terminal
 

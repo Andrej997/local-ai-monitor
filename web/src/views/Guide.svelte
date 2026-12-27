@@ -119,9 +119,12 @@ eval "$(monitor env)"       # LLM calls from agents started in this shell</pre>
       <dl class="defs">
         <dt>Live</dt>
         <dd>
-          Every request as it happens. The tiles count the last 24 hours; click one to filter the table (click it again to show
+          Every request as it happens. The tiles count the chosen time range (the last 24 hours at first); click one to filter the table (click it again to show
           everything). Click a row for details: why it was blocked, timing, tokens and, with content capture on, the redacted
           arguments and result.
+          The time range above the table goes back through history: the last hour up to 30 days, everything stored, or
+          your own dates (a range that ends in the past is not updated live). <em>Load older</em> under the table fetches the next
+          200.
         </dd>
         <dt>Request paths</dt>
         <dd>

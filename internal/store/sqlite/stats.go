@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"math"
 	"strings"
 	"time"
 
@@ -27,16 +28,29 @@ type Counts struct {
 
 // CountsSince totals the requests that started at or after since.
 func (s *Store) CountsSince(ctx context.Context, since time.Time) (Counts, error) {
+	return s.CountsBetween(ctx, since, time.Time{})
+}
+
+// CountsBetween counts the spans that started in [since, until); a zero
+// time leaves that end open.
+func (s *Store) CountsBetween(ctx context.Context, since, until time.Time) (Counts, error) {
 	var c Counts
+	lo, hi := int64(math.MinInt64), int64(math.MaxInt64)
+	if !since.IsZero() {
+		lo = since.UnixNano()
+	}
+	if !until.IsZero() {
+		hi = until.UnixNano()
+	}
 	err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*),
 		       COALESCE(SUM(status = 'blocked'), 0),
 		       COALESCE(SUM(`+wouldBlockSQL+`), 0),
 		       COALESCE(SUM(status = 'error'), 0),
 		       COALESCE(SUM(`+injectionSQL+`), 0),
-		       (SELECT COALESCE(SUM(redactions), 0) FROM span_content WHERE tenant_id = ? AND start_ns >= ?)
-		FROM spans WHERE tenant_id = ? AND start_ns >= ?`,
-		event.DefaultTenant, since.UnixNano(), event.DefaultTenant, since.UnixNano(),
+		       (SELECT COALESCE(SUM(redactions), 0) FROM span_content WHERE tenant_id = ? AND start_ns >= ? AND start_ns < ?)
+		FROM spans WHERE tenant_id = ? AND start_ns >= ? AND start_ns < ?`,
+		event.DefaultTenant, lo, hi, event.DefaultTenant, lo, hi,
 	).Scan(&c.Total, &c.Blocked, &c.WouldBlock, &c.Errors, &c.Injection, &c.Redacted)
 	return c, err
 }
