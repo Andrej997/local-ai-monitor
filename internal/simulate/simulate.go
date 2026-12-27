@@ -126,6 +126,11 @@ func Run(ctx context.Context, st *sqlite.Store, p *policy.Policy, o Options) (*R
 		}
 		if c.Attrs["injection"] != "" {
 			lastInjection[c.SessionID] = c.Start
+			// An LLM request carries the flagged tool result itself, so the
+			// proxy decided it with the injection already seen.
+			if strings.HasPrefix(c.Kind, "llm.") {
+				req.InjectionSeen = true
+			}
 		}
 
 		d := policy.Decide(p, nil, req)

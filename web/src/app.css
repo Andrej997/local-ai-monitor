@@ -15,9 +15,9 @@
    Status colors (good / warning / serious / critical) are fixed and always
    paired with an icon and a label. Dark mode is its own palette. */
 :root {
-  /* Each color is light-dark(day, night). The scheme follows the system
-     unless the header switch sets data-theme on <html>. */
-  color-scheme: light dark;
+  /* Each color is light-dark(day, night). Day by default; the header switch
+     sets data-theme on <html> (lib/theme.js). */
+  color-scheme: light;
   --page: light-dark(#ffffff, #141414);
   --surface: light-dark(#ffffff, #222222);
   --fill: light-dark(rgba(64, 64, 64, 0.06), rgba(255, 255, 255, 0.07));     /* tiles, inputs */
@@ -84,9 +84,10 @@ code { background: var(--code-bg); padding: 2px 6px; border-radius: 6px; }
   backdrop-filter: saturate(180%) blur(12px);
   -webkit-backdrop-filter: saturate(180%) blur(12px);
 }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; letter-spacing: -0.02em; }
+.brand { display: flex; align-items: center; }
 /* The mark from docs/brand: a dark tile in day mode (icon.svg), a light one at night (icon-light.svg). */
-.logo { flex: none; display: block; }
+.logo { flex: none; display: block; width: auto; }
+.logo-word { fill: light-dark(#141414, #f2f2f2); }
 .logo-tile { fill: light-dark(#141414, #f2f2f2); }
 .logo-a { fill: light-dark(#ffffff, #141414); }
 .logo-b { fill: light-dark(#338ced, #257de0); }
@@ -188,8 +189,33 @@ input::placeholder { color: var(--ink-2); }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
 .toolbar .spacer { flex: 1; }
 .conn { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--ink-2); }
+.conn { position: relative; }
 .conn::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--axis); }
-.conn.live::before { background: var(--good); box-shadow: 0 0 0 4px color-mix(in srgb, var(--good) 20%, transparent); }
+/* Live: the dot breathes, a ring ripples out of it, and each new request
+   sends a stronger ping (.ping, set by Live.svelte). */
+.conn.live::before { background: var(--good); animation: live-breathe 2.4s ease-in-out infinite; }
+.conn.live::after {
+  content: ''; position: absolute; left: 0; top: 50%; width: 8px; height: 8px; margin-top: -4px;
+  border-radius: 50%; background: var(--good); pointer-events: none;
+  animation: live-ripple 2.4s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+.conn.live.ping::after { animation: live-ping 0.9s cubic-bezier(0.15, 0.7, 0.3, 1); }
+@keyframes live-breathe {
+  0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--good) 22%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--good) 12%, transparent); }
+}
+@keyframes live-ripple {
+  0% { transform: scale(1); opacity: 0.55; }
+  70%, 100% { transform: scale(3.2); opacity: 0; }
+}
+@keyframes live-ping {
+  0% { transform: scale(1); opacity: 0.9; }
+  100% { transform: scale(4.5); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .conn.live::before { animation: none; box-shadow: 0 0 0 4px color-mix(in srgb, var(--good) 20%, transparent); }
+  .conn.live::after { display: none; }
+}
 
 /* ---------- tables ---------- */
 .table-wrap {
@@ -523,3 +549,23 @@ table.grid { width: 100%; border-collapse: collapse; }
 .sim-tile .value { font-size: 22px; font-weight: 700; }
 .sim-tile .label { font-size: 12.5px; color: var(--ink-2); }
 .badge.builtin { font-size: 12px; color: var(--ink-2); }
+
+/* Custom cursor (lib/cursor.js), as on the landing page. Ink with an edge in
+   the page color, so it shows on every surface in both schemes. */
+.cur-dot, .cur-ring { position: fixed; left: 0; top: 0; z-index: 99; pointer-events: none; opacity: 0; }
+.cur-dot::before {
+  content: ''; position: absolute; width: 10px; height: 10px; left: -5px; top: -5px; border-radius: 9px;
+  background: var(--ink); box-shadow: 0 0 0 1.5px var(--page);
+  transition: width 0.16s, height 0.16s, left 0.16s, top 0.16s;
+}
+.cur-ring {
+  border: 2px solid var(--ink);
+  box-shadow: 0 0 0 1.5px var(--page), inset 0 0 0 1px color-mix(in srgb, var(--page) 50%, transparent);
+  transition: opacity 0.16s;
+}
+.cur, .cur * { cursor: none !important; }
+.cur .cur-dot, .cur .cur-ring { opacity: 1; }
+.cur-hit .cur-dot::before { width: 6px; height: 6px; left: -3px; top: -3px; }
+.cur-text .cur-dot::before { width: 3px; height: 24px; left: -1.5px; top: -12px; }
+.cur-text .cur-ring { opacity: 0; }
+.cur-down .cur-dot::before { width: 16px; height: 16px; left: -8px; top: -8px; }

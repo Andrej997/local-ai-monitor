@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Andrej Kaločanj Mohači
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Day/night theme. Without a stored choice the system setting applies (CSS
-// light-dark()); a choice is kept in localStorage and set on <html>.
+// Day/night theme, set on <html> for CSS light-dark(). Day unless night was
+// chosen with the header switch; the choice is kept in localStorage.
 const KEY = 'monitor-theme';
-const media = matchMedia('(prefers-color-scheme: dark)');
 
 export function storedTheme() {
   try {
@@ -16,13 +15,12 @@ export function storedTheme() {
 }
 
 export function applyTheme(t) {
-  if (t) document.documentElement.dataset.theme = t;
-  else delete document.documentElement.dataset.theme;
+  document.documentElement.dataset.theme = t ?? 'light';
 }
 
-// effectiveTheme is what is shown now: the stored choice, or the system's.
+// effectiveTheme is what is shown now: the stored choice, or day.
 export function effectiveTheme() {
-  return storedTheme() ?? (media.matches ? 'dark' : 'light');
+  return storedTheme() ?? 'light';
 }
 
 export function setTheme(t) {
@@ -32,10 +30,4 @@ export function setTheme(t) {
     /* private mode: the choice lasts for this page only */
   }
   applyTheme(t);
-}
-
-// onSystemChange calls fn when the system setting changes.
-export function onSystemChange(fn) {
-  media.addEventListener('change', fn);
-  return () => media.removeEventListener('change', fn);
 }

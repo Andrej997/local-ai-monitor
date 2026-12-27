@@ -214,14 +214,46 @@ func describe(server, tool string, isMCP bool) string {
 	return tool
 }
 
+// ownWords are built-in tools whose result only echoes what the agent
+// itself wrote (the new file, the edit, the todo list): nothing in it came
+// from outside, so it is not scanned for prompt injection.
+var ownWords = map[string]bool{"Write": true, "Edit": true, "MultiEdit": true, "NotebookEdit": true, "TodoWrite": true}
+
+// ownFields are parts of a result that only echo the agent's own writing:
+// Claude Code adds to a Bash result the diff of the files the command
+// changed.
+var ownFields = []string{"bashEditDiff"}
+
+func withoutOwnWords(resp json.RawMessage) json.RawMessage {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(resp, &obj) != nil {
+		return resp
+	}
+	cut := false
+	for _, f := range ownFields {
+		if _, ok := obj[f]; ok {
+			delete(obj, f)
+			cut = true
+		}
+	}
+	if !cut {
+		return resp
+	}
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return resp
+	}
+	return b
+}
+
 // Post handles PostToolUse (failed=false) and PostToolUseFailure. It
 // returns the warning for the model when the result looks like a prompt
 // injection and InjectionWarn is on.
 func (h *Handler) Post(ctx context.Context, in Input, failed bool) *PostOutput {
 	var attrs map[string]string
 	var out *PostOutput
-	if h.InjectionScan && !failed && len(in.ToolResponse) > 0 {
-		if res := inject.JSON(in.ToolResponse); res.Found() {
+	if h.InjectionScan && !failed && len(in.ToolResponse) > 0 && !ownWords[in.ToolName] {
+		if res := inject.JSON(withoutOwnWords(in.ToolResponse)); res.Found() {
 			attrs = inject.Attrs(res, h.Capture.Enabled())
 			if h.InjectionWarn {
 				out = &PostOutput{}

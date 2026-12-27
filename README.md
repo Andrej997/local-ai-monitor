@@ -177,12 +177,12 @@ The reason names what was found, e.g. `rule "secrets-in-tool-calls" requires app
 
 ### Prompt injection
 
-A web page, file, issue or e-mail can carry text written for the AI that reads it. Every tool result the monitor sees (Claude Code tools through the hook, MCP servers through `monitor wrap` and the HTTP proxy) is scanned for:
+A web page, file, issue or e-mail can carry text written for the AI that reads it. Every tool result the monitor sees is scanned: Claude Code tools through the hook, MCP servers through `monitor wrap` and the HTTP proxy, and, through the LLM proxy, the tool results an agent built on an SDK sends back to the model (only those of the newest turn, never the user's prompt or the system prompt). It looks for:
 
 - phrases from the language packs (key `injection`, English and Serbian built in): instructions to drop earlier instructions, text addressed to an AI, requests to keep something from the user, requests to send keys or files somewhere;
 - invisible Unicode that can carry text (tag characters, runs of zero-width characters, bidirectional overrides), instructions inside HTML comments or base64 blocks, and chat-format markers such as `<|im_start|>` or `[INST]`.
 
-A hit marks the call (*injection?* in the UI, filter `status=injection`), and the model gets a warning next to the result to treat it as data: `additionalContext` in Claude Code, an extra text item in an MCP result. To hold what comes next for your answer:
+A hit marks the call (*injection?* in the UI, filter `status=injection`), and the model gets a warning next to the result to treat it as data: `additionalContext` in Claude Code, an extra text item in an MCP result, a text block after the tool results in an LLM request (the only change the LLM proxy ever makes to a request). Results that only echo what the agent itself wrote (Write, Edit, the edit diff of a Bash command) are not scanned. To hold what comes next for your answer:
 
 ```yaml
   - name: confirm-after-injection
@@ -191,7 +191,9 @@ A hit marks the call (*injection?* in the UI, filter `status=injection`), and th
     action: ask
 ```
 
-These are signals, not a classifier: a paraphrase slips through, and a page that explains prompt injection is flagged too. Only the kinds found are stored, plus the matched text when `capture.tools` is on. `injection.scan: false` turns the scan off, `injection.warn: false` keeps the marks but stops the warning. Model calls through the LLM proxy are not scanned yet.
+With `match: { provider: "*" }` the same condition holds an LLM request that carries a flagged tool result, and the next requests of that agent task, until you answer.
+
+These are signals, not a classifier: a paraphrase slips through, and a page that explains prompt injection is flagged too. Only the kinds found are stored, plus the matched text when `capture.tools` is on. `injection.scan: false` turns the scan off, `injection.warn: false` keeps the marks but stops the warning. Through the LLM proxy the matched text is stored only when `capture.prompts` is on.
 
 ### Self-protection
 
@@ -283,7 +285,7 @@ eval "$(monitor env)"   # sets ANTHROPIC_BASE_URL and OPENAI_BASE_URL for this s
 claude                  # or any agent/SDK started from this shell
 ```
 
-- Calls are forwarded unchanged and streamed chunk by chunk. API keys pass through and are never stored, only a short hash of the key.
+- Calls are forwarded unchanged (except for the prompt injection warning, see [Prompt injection](#prompt-injection)) and streamed chunk by chunk. API keys pass through and are never stored, only a short hash of the key.
 - Each call is recorded with provider, model, token counts (input / cached / output), stop reason and the tool calls the model asked for. Prompts and responses are stored only with content capture on (see below).
 - **Policy:** rules with `match: { provider: …, model: … }` block LLM calls. A blocked call gets HTTP 403 in the provider's own error format, so the SDK shows the message. `default:` applies to LLM calls too. Try a rule with `monitor policy test --provider anthropic --model claude-opus-4-1`.
 - **Request paths:** a request that answers a model's tool calls (`tool_result`, `role: tool`, `function_call_output`, `previous_response_id`) continues the trace of the call that asked for them; a new prompt starts a new trace. MCP `tools/call` requests are attached to the LLM call that asked for them by tool name (also `mcp__<server>__<tool>`) and argument hash. An `X-Monitor-Trace` or W3C `traceparent` header (or `_meta.traceparent` in an MCP call) sets the trace explicitly.

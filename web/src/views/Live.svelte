@@ -86,6 +86,19 @@
     }
     if (rows.some((r) => r.id === s.id)) return;
     rows = [s, ...rows].slice(0, MAX_ROWS);
+    ping();
+  }
+
+  // The live dot pings once for each new request (restarting the animation).
+  let pinged = $state(false);
+  let pingTimer;
+  function ping() {
+    pinged = false;
+    clearTimeout(pingTimer);
+    requestAnimationFrame(() => {
+      pinged = true;
+      pingTimer = setTimeout(() => (pinged = false), 900);
+    });
   }
 
   function togglePause() {
@@ -152,7 +165,7 @@
     {/each}
   </div>
   <span class="spacer"></span>
-  <span class="conn" class:live={conn === 'open' && !paused}>
+  <span class="conn" class:live={conn === 'open' && !paused} class:ping={pinged}>
     {#if conn !== 'open'}Reconnecting…{:else if paused}Paused{:else}Live{/if}
   </span>
   <button onclick={togglePause}>

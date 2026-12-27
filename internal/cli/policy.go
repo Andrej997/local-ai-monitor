@@ -38,7 +38,8 @@ default: allow       # what happens when no rule matches: allow | deny | ask
 #        keys, passwords in URLs, "password=..."); without arg it checks
 #        every argument.
 #        after_injection: true holds for 15 minutes after a tool result in the
-#        same session looked like a prompt injection.
+#        same session looked like a prompt injection (for LLM rules: in the
+#        same agent task, the request that carries the result included).
 # LLM calls (through the LLM proxy, see "monitor env") match on provider
 # and model instead, e.g.  match: { provider: openai, model: "gpt-4*" }
 # Note: "default" applies to LLM calls too.

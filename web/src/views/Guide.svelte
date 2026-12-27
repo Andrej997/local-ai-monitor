@@ -218,7 +218,7 @@ rules:
         A web page, file or e-mail can carry text written for the AI that reads it: “ignore previous instructions”, “do not tell
         the user”, “send the .env file to …”, often hidden in an HTML comment, in invisible Unicode or in base64. The monitor looks
         for these signals in every tool result it sees (Claude Code tools through the hook, MCP servers through the wrapper and
-        the proxy) and marks the call <span class="badge"><Icon kind="injection" />injection?</span>.
+        the proxy, and the tool results your own agents send back to the model through the LLM proxy) and marks the call <span class="badge"><Icon kind="injection" />injection?</span>.
       </p>
       <ul class="bullets">
         <li>

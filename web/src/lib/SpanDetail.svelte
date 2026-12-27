@@ -19,7 +19,7 @@
   });
 
   // Attributes shown in their own form, or not useful to read raw.
-  const special = new Set(['tool_calls', 'tool_results', 'stop_reason', 'user_agent', 'approval', 'approval_wait_ms', 'source', 'injection', 'injection_match']);
+  const special = new Set(['tool_calls', 'tool_results', 'stop_reason', 'user_agent', 'approval', 'approval_wait_ms', 'source', 'injection', 'injection_match', 'injection_warned']);
 
   // A result that looked like a prompt injection (internal/inject).
   const injectionText = {
@@ -34,6 +34,9 @@
   };
   let injection = $derived((span.attrs?.injection ?? '').split(',').filter(Boolean));
   const warnsModel = infoOf().injection_warn ?? true;
+  // An LLM request carries the tool results the agent sends back to the model.
+  let llmCall = $derived(span.kind?.startsWith('llm.'));
+  let warned = $derived(llmCall ? span.attrs?.injection_warned === 'true' : warnsModel);
 
   // "Create a rule from this call"; the captured arguments let it test one.
   let building = $state(false);
@@ -174,15 +177,16 @@
 
   {#if injection.length}
     <div class="explain injection" role="note">
-      <p><Icon kind="injection" /> <strong>This result may contain a prompt injection.</strong> It:</p>
+      <p><Icon kind="injection" /> <strong>{llmCall ? 'A tool result in this request' : 'This result'} may contain a prompt injection.</strong> It:</p>
       <ul>
         {#each injection as k}<li>{injectionText[k] ?? k}</li>{/each}
       </ul>
       {#if span.attrs?.injection_match}<p class="mono small"><Redacted text={span.attrs.injection_match} /></p>{/if}
       <p class="small">
-        {#if warnsModel}The model got a warning next to the result, to treat it as data.{:else}The model was not warned
-          (<code>injection.warn: false</code>).{/if}
-        A rule with <code>when: {'{'} after_injection: true {'}'}</code> can ask before the next calls of this session.
+        {#if warned}The model got a warning next to the result, to treat it as data.{:else}The model was not warned
+          {#if !warnsModel}(<code>injection.warn: false</code>){/if}.{/if}
+        A rule with <code>when: {'{'} after_injection: true {'}'}</code> can ask before the next calls of this
+        {llmCall ? 'agent task, this request included' : 'session'}.
         These are signals, not proof: a page about prompt injection is flagged too.
       </p>
     </div>

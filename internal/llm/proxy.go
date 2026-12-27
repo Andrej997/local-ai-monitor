@@ -11,6 +11,10 @@
 // a copy of each chunk goes to a parser (tee), never the other way round.
 //
 // API keys pass through. Only a short hash of the key is recorded.
+//
+// The one change a request may get: when a tool result in its newest turn
+// looks like a prompt injection and InjectionWarn is on, a warning for the
+// model is added after the tool results (inject.go).
 package llm
 
 import (
@@ -33,6 +37,7 @@ import (
 	"github.com/Andrej997/local-ai-monitor/internal/approval"
 	"github.com/Andrej997/local-ai-monitor/internal/content"
 	"github.com/Andrej997/local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/inject"
 	"github.com/Andrej997/local-ai-monitor/internal/mcp"
 	"github.com/Andrej997/local-ai-monitor/internal/policy"
 	"github.com/Andrej997/local-ai-monitor/pkg/ext"
@@ -63,6 +68,11 @@ type Config struct {
 	Approver  approval.Approver // nil: calls under an "ask" rule are denied
 	Hook      policy.Hook       // extension decision; nil: local policy only
 	State     ext.StateStore    // tool call → trace; nil: in memory
+	// InjectionScan looks for prompt injection in the tool results a
+	// request sends back to the model; InjectionWarn also adds a warning
+	// for the model next to them.
+	InjectionScan bool
+	InjectionWarn bool
 }
 
 // Proxy serves /<provider>/... and forwards to the provider's upstream.
@@ -70,6 +80,7 @@ type Proxy struct {
 	cfg    Config
 	client *http.Client
 	traces *tracker
+	inj    injections
 }
 
 // New returns a Proxy.
@@ -195,8 +206,24 @@ func (p *Proxy) call(w http.ResponseWriter, r *http.Request, prov *provider, pat
 		sp.Content = &event.Content{Input: input}
 	}
 
-	d := policy.Decide(p.cfg.Policy(), p.cfg.Hook, policy.Request{Kind: policy.KindLLM, Provider: prov.name, Model: info.Model,
-		Client: sp.ClientName, Session: sp.TraceID})
+	var injected string // the warning for the model, when a tool result looked like an injection
+	if p.cfg.InjectionScan && ep == epChat && len(info.ToolResults) > 0 {
+		if res := scanToolResults(prov.name, path, body); res.Found() {
+			for k, v := range inject.Attrs(res, p.cfg.Capture.Enabled()) {
+				sp.Attrs[k] = v
+			}
+			p.inj.mark(sp.TraceID, start)
+			injected = inject.Warning(res)
+		}
+	}
+
+	pol := p.cfg.Policy()
+	req := policy.Request{Kind: policy.KindLLM, Provider: prov.name, Model: info.Model,
+		Client: sp.ClientName, Session: sp.TraceID}
+	if pol.UsesInjection() {
+		req.InjectionSeen = p.inj.since(sp.TraceID, start)
+	}
+	d := policy.Decide(pol, p.cfg.Hook, req)
 	if d.Action == policy.ActionDeny || d.Action == policy.ActionAsk {
 		sp.PolicyRule, sp.PolicyAction, sp.PolicyEnforced = d.Rule, string(d.Action), d.Enforced
 	}
@@ -237,6 +264,13 @@ func (p *Proxy) call(w http.ResponseWriter, r *http.Request, prov *provider, pat
 	if ep == epCountTokens {
 		p.pass(w, r, target, body)
 		return
+	}
+
+	if injected != "" && p.cfg.InjectionWarn {
+		if warned, ok := warnToolResults(prov.name, path, body, injected); ok {
+			body = warned
+			sp.Attrs["injection_warned"] = "true"
+		}
 	}
 
 	resp, err := p.roundTrip(r, target, body)

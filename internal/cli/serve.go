@@ -192,7 +192,8 @@ func runServe(args []string) int {
 		Build: api.Build{Name: exts.Name, Version: Version, About: exts.About},
 	}
 	llmProxy := llm.New(llm.Config{Upstreams: upstreams, Policy: watcher.Current, Sink: sink, Logf: logf,
-		Capture: promptCapture, Approver: approver, Hook: hook, State: exts.State})
+		Capture: promptCapture, Approver: approver, Hook: hook, State: exts.State,
+		InjectionScan: settings.InjectionScan, InjectionWarn: settings.InjectionWarn})
 
 	mux := http.NewServeMux()
 	mux.Handle(mcp.RoutePrefix, proxy)
