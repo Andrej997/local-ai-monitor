@@ -177,7 +177,7 @@ func runServe(args []string) int {
 			Retention:       config.FormatRetention(settings.Retention), OTLPEndpoint: otlpURL,
 			AskTimeoutS:   int(settings.AskTimeout.Seconds()),
 			InjectionScan: settings.InjectionScan, InjectionWarn: settings.InjectionWarn,
-			SelfProtection: settings.SelfProtection,
+			SelfProtection: settings.SelfProtection, MaskSecrets: settings.MaskSecrets,
 		},
 		Remotes: registry.Names,
 		Token:   newToken(),
@@ -193,7 +193,8 @@ func runServe(args []string) int {
 	}
 	llmProxy := llm.New(llm.Config{Upstreams: upstreams, Policy: watcher.Current, Sink: sink, Logf: logf,
 		Capture: promptCapture, Approver: approver, Hook: hook, State: exts.State,
-		InjectionScan: settings.InjectionScan, InjectionWarn: settings.InjectionWarn})
+		InjectionScan: settings.InjectionScan, InjectionWarn: settings.InjectionWarn,
+		MaskSecrets: settings.MaskSecrets})
 
 	mux := http.NewServeMux()
 	mux.Handle(mcp.RoutePrefix, proxy)

@@ -22,6 +22,7 @@
     ['statuses', 'Statuses'],
     ['policy', 'Policy rules'],
     ['injection', 'Prompt injection'],
+    ['flow', 'Data flow'],
     ['content', 'What is stored'],
     ['commands', 'Commands'],
     ['files', 'Files and settings'],
@@ -199,6 +200,11 @@ rules:
           same session looked like a prompt injection, for example to ask before the next calls.
         </li>
         <li>
+          <strong>Read a secret, then send it out:</strong> <code>tainted_by: secrets</code> holds for 24 hours after a call in the
+          same session read credentials; <code>sends_out: true</code> holds for a call that sends data off the machine;
+          <code>not_host_in: [github.com, "*.python.org"]</code> for one that sends anywhere else (see <a href="#g-flow">Data flow</a>).
+        </li>
+        <li>
           <strong>Build a rule from a call:</strong> open a request and choose <em>Create a rule from this call</em>. It writes the
           YAML to paste here and shows how many recorded calls of the last 7 days it would catch.
         </li>
@@ -231,6 +237,36 @@ rules:
         <li>A rule with <code>when: {'{'} after_injection: true {'}'}</code> and <code>action: ask</code> holds the next calls of that session for your answer.</li>
         <li>The phrases come from the language packs (key <code>injection</code>), so they can be added per language without code.</li>
         <li>These are signals, not proof: a paraphrase slips through, and a page that explains prompt injection is flagged too.</li>
+      </ul>
+    </section>
+
+    <section id="g-flow">
+      <h2>Data flow</h2>
+      <p>
+        A key copied into a <code>curl</code> command is caught by <code>contains_secret</code>. An agent that reads <code>.env</code> and then
+        uploads a file is not: what leaves no longer looks like a key. So the monitor follows the session:
+      </p>
+      <ul class="bullets">
+        <li>
+          <span class="badge"><Icon kind="key" />secret read</span> marks a call that read credentials: <code>.env</code>, <code>~/.ssh</code>,
+          <code>~/.aws</code>, <code>*.pem</code>, <code>printenv</code>, or a result with a key in it.
+        </li>
+        <li>
+          <span class="badge"><Icon kind="out" />host</span> marks a call that sends data out (WebFetch, WebSearch, <code>curl</code>,
+          <code>git push</code>, <code>scp</code>, MCP tools such as <code>send_message</code>) and where to; <code>?</code> when the
+          arguments do not show it. Requests to localhost do not count.
+        </li>
+        <li>
+          A rule with <code>when: [ {'{'} tainted_by: secrets {'}'}, {'{'} sends_out: true {'}'} ]</code> and <code>action: ask</code>
+          asks before anything leaves a session that read secrets; local work goes on.
+        </li>
+        <li>
+          Through the LLM proxy, <span class="badge"><Icon kind="key" />secret sent</span> marks a request that carries a credential to the
+          model. A provider rule with <code>contains_secret: true</code> can stop it, and
+          {#if info.mask_secrets}masking is on: credentials are replaced before the request is sent.{:else}<code>llm_proxy.mask_secrets: true</code>
+          in config.yaml replaces them before the request is sent.{/if}
+        </li>
+        <li>These are heuristics over ordinary commands: a script that reads and uploads in one step gets past them.</li>
       </ul>
     </section>
 

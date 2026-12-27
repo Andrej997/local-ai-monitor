@@ -22,6 +22,7 @@ import (
 	"github.com/Andrej997/local-ai-monitor/internal/event"
 	"github.com/Andrej997/local-ai-monitor/internal/inject"
 	"github.com/Andrej997/local-ai-monitor/internal/policy"
+	"github.com/Andrej997/local-ai-monitor/internal/redact"
 )
 
 // Config configures a Session (and the stdio Proxy built on it).
@@ -63,6 +64,8 @@ type Session struct {
 	awaiting   map[string]context.CancelFunc // requests waiting for approval, by id
 	clientName string
 	injection  time.Time // when a result last looked like a prompt injection
+	taint      time.Time // when secrets were last read in this session
+	taintSrc   string    // and from where
 }
 
 type pending struct {
@@ -76,6 +79,9 @@ type pending struct {
 	decision policy.Decision
 	traceID  string // set by an explicit _meta.traceparent; else the session id
 	parentID string
+
+	dest     string // where a tools/call sends data (policy.Egress.Attr)
+	taintSrc string // the credential source a call reads (policy.SensitiveSource)
 
 	args     map[string]any // tools/call arguments, kept only until an approval request is made
 	input    string         // captured content (redacted), "" when capture is off
@@ -377,11 +383,16 @@ func (s *Session) inspect(m *message) (*pending, verdict) {
 			Kind: policy.KindTool, Server: s.cfg.ServerName, Tool: params.Name, Args: params.Arguments,
 			Client: s.client(), Session: s.cfg.SessionID,
 		}
+		pend.dest = policy.EgressOf(s.cfg.ServerName, params.Name, params.Arguments).Attr()
+		pend.taintSrc = policy.SensitiveSource(s.cfg.ServerName, params.Name, params.Arguments)
+		s.mu.Lock()
 		if pol.UsesInjection() {
-			s.mu.Lock()
 			req.InjectionSeen = !s.injection.IsZero() && time.Since(s.injection) <= policy.InjectionWindow
-			s.mu.Unlock()
 		}
+		if pol.UsesTaint() && !s.taint.IsZero() && time.Since(s.taint) <= policy.TaintWindow {
+			req.TaintSeen, req.TaintSource = true, s.taintSrc
+		}
+		s.mu.Unlock()
 		pend.decision = policy.Decide(pol, s.cfg.Hook, req)
 		// Redaction rewrites the map, so it runs after the policy has seen it.
 		pend.input = s.cfg.Capture.Value(params.Arguments)
@@ -402,6 +413,7 @@ func (s *Session) inspect(m *message) (*pending, verdict) {
 			return pend, s.reject(m, pend, malformed("resources/read"))
 		}
 		pend.resource = params.URI
+		pend.taintSrc = policy.SensitiveSource(s.cfg.ServerName, "", map[string]any{"uri": params.URI})
 		pend.input = s.cfg.Capture.Text(params.URI)
 		pend.decision = policy.Decide(pol, s.cfg.Hook, policy.Request{
 			Kind: policy.KindResource, Server: s.cfg.ServerName, Resource: params.URI,
@@ -539,6 +551,24 @@ func (s *Session) processServerMsg(raw []byte) []byte {
 		}
 	}
 
+	if m.Error == nil && (pend.method == "tools/call" || pend.method == "resources/read") {
+		src := pend.taintSrc
+		if src == "" && m.Result != nil {
+			var v any
+			if json.Unmarshal(m.Result, &v) == nil {
+				if kinds := redact.SecretsIn(v); len(kinds) > 0 {
+					src = policy.SecretInResult(kinds)
+				}
+			}
+		}
+		if src != "" {
+			attrs["taint"], attrs["taint_source"] = policy.TaintSecrets, src
+			s.mu.Lock()
+			s.taint, s.taintSrc = time.Now(), src
+			s.mu.Unlock()
+		}
+	}
+
 	switch pend.method {
 	case "tools/call":
 		var r struct {
@@ -647,6 +677,12 @@ func (s *Session) emitWith(pend *pending, status, errMsg string, attrs map[strin
 	s.mu.Lock()
 	client := s.clientName
 	s.mu.Unlock()
+	if pend.dest != "" {
+		if attrs == nil {
+			attrs = map[string]string{}
+		}
+		attrs["dest"] = pend.dest
+	}
 	if pend.approval != "" {
 		if attrs == nil {
 			attrs = map[string]string{}

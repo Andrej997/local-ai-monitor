@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Andrej997/local-ai-monitor/internal/policy"
+	"github.com/Andrej997/local-ai-monitor/internal/redact"
 	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
 )
 
@@ -115,6 +116,11 @@ func Run(ctx context.Context, st *sqlite.Store, p *policy.Policy, o Options) (*R
 		}
 	}
 	lastInjection := map[string]time.Time{}
+	type taint struct {
+		at     time.Time
+		source string
+	}
+	lastTaint := map[string]taint{}
 	var examples []Example // ring of the newest
 	for _, c := range calls {
 		req, noArgs := request(c)
@@ -130,6 +136,18 @@ func Run(ctx context.Context, st *sqlite.Store, p *policy.Policy, o Options) (*R
 			// proxy decided it with the injection already seen.
 			if strings.HasPrefix(c.Kind, "llm.") {
 				req.InjectionSeen = true
+			}
+		}
+
+		if t, ok := lastTaint[c.SessionID]; ok && c.SessionID != "" && c.Start.Sub(t.at) <= policy.TaintWindow {
+			req.TaintSeen, req.TaintSource = true, t.source
+		}
+		if c.Attrs["taint"] != "" {
+			lastTaint[c.SessionID] = taint{c.Start, c.Attrs["taint_source"]}
+			// The proxy marks a request with a secret before deciding it; a
+			// tool call is marked when its result arrives, after its own decision.
+			if strings.HasPrefix(c.Kind, "llm.") {
+				req.TaintSeen, req.TaintSource = true, c.Attrs["taint_source"]
 			}
 		}
 
@@ -203,6 +221,14 @@ func request(c sqlite.CallRow) (req policy.Request, noArgs bool) {
 	switch {
 	case strings.HasPrefix(c.Kind, "llm."):
 		req.Kind = policy.KindLLM
+		// The secrets the request carried, as marks, for contains_secret.
+		if kinds := c.Attrs["secrets"]; kinds != "" {
+			var marks []string
+			for _, k := range strings.Split(kinds, ",") {
+				marks = append(marks, redact.Mark(k))
+			}
+			req.Args, req.Redacted = map[string]any{"turn": strings.Join(marks, " ")}, true
+		}
 	case c.Kind == "mcp.resource":
 		req.Kind = policy.KindResource
 	default:

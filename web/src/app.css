@@ -521,6 +521,11 @@ table.grid { width: 100%; border-collapse: collapse; }
 .explain.injection ul { margin: 4px 0 6px; padding-left: 20px; }
 .small { font-size: 12.5px; }
 .inj-flag { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; font-family: var(--font); font-size: 12px; color: var(--ink); }
+.flow-flag { color: var(--ink-2); }
+.flow-flag .icon { color: var(--ink-2); }
+.explain.flow { background: var(--fill); border-radius: var(--radius); padding: 12px 14px; }
+.explain.flow p { margin: 4px 0; }
+.explain.flow .icon { vertical-align: -2px; }
 
 /* Rule builder (SpanDetail) */
 .rb { display: grid; gap: 10px; }

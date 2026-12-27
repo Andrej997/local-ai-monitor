@@ -159,6 +159,13 @@ func (h *Handler) Pre(ctx context.Context, in Input) *Output {
 		}
 		req.InjectionSeen = seen
 	}
+	if pol.UsesTaint() && h.Store != nil {
+		seen, source, err := h.Store.TaintSince(ctx, in.SessionID, h.now().Add(-policy.TaintWindow))
+		if err != nil {
+			h.logf("look up secrets read earlier: %v", err)
+		}
+		req.TaintSeen, req.TaintSource = seen, source
+	}
 	d := policy.Decide(pol, h.Hook, req)
 	sp.PolicyRule, sp.PolicyAction, sp.PolicyEnforced = d.Rule, string(d.Action), d.Enforced
 
@@ -265,6 +272,14 @@ func (h *Handler) Post(ctx context.Context, in Input, failed bool) *PostOutput {
 	if h.Store == nil || in.ToolUseID == "" {
 		return out
 	}
+	if !failed {
+		if src := taintSource(in); src != "" {
+			if attrs == nil {
+				attrs = map[string]string{}
+			}
+			attrs["taint"], attrs["taint_source"] = policy.TaintSecrets, src
+		}
+	}
 	dur := time.Duration(-1)
 	if in.DurationMS != nil && *in.DurationMS >= 0 {
 		dur = time.Duration(*in.DurationMS) * time.Millisecond
@@ -289,6 +304,30 @@ func (h *Handler) Post(ctx context.Context, in Input, failed bool) *PostOutput {
 	return out
 }
 
+// taintSource tells whether a call that ran brought secrets into the
+// session: it read a credential file or printed secrets, or its result
+// holds a credential. Results that echo the agent's own writing do not
+// count.
+func taintSource(in Input) string {
+	server, tool, _ := SplitToolName(in.ToolName)
+	var args map[string]any
+	_ = json.Unmarshal(in.ToolInput, &args)
+	if src := policy.SensitiveSource(server, tool, args); src != "" {
+		return src
+	}
+	if ownWords[in.ToolName] || len(in.ToolResponse) == 0 {
+		return ""
+	}
+	var res any
+	if json.Unmarshal(withoutOwnWords(in.ToolResponse), &res) != nil {
+		return ""
+	}
+	if kinds := redact.SecretsIn(res); len(kinds) > 0 {
+		return policy.SecretInResult(kinds)
+	}
+	return ""
+}
+
 func (h *Handler) span(in Input, server, tool string, isMCP bool, args map[string]any) *event.Span {
 	kind := "tool.call"
 	if isMCP {
@@ -307,6 +346,9 @@ func (h *Handler) span(in Input, server, tool string, isMCP bool, args map[strin
 		if v != "" {
 			sp.Attrs[k] = v
 		}
+	}
+	if d := policy.EgressOf(server, tool, args).Attr(); d != "" {
+		sp.Attrs["dest"] = d
 	}
 	if h.Capture.Enabled() && args != nil {
 		sp.Content = &event.Content{Input: h.Capture.Value(args)}

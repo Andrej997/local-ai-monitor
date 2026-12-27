@@ -40,6 +40,14 @@ default: allow       # what happens when no rule matches: allow | deny | ask
 #        after_injection: true holds for 15 minutes after a tool result in the
 #        same session looked like a prompt injection (for LLM rules: in the
 #        same agent task, the request that carries the result included).
+#        tainted_by: secrets holds for 24 hours after a call in the same
+#        session read credentials (.env, ~/.ssh, ~/.aws, *.pem, printenv,
+#        or a key in a tool result).
+#        sends_out: true: the call sends data off this machine (WebFetch,
+#        WebSearch, curl/wget/ssh/git push..., an MCP tool named send_*,
+#        post_*, upload_*...). host_in / not_host_in: [github.com,
+#        "*.npmjs.org"] test where it sends; a destination the arguments do
+#        not show counts as not in the list.
 # LLM calls (through the LLM proxy, see "monitor env") match on provider
 # and model instead, e.g.  match: { provider: openai, model: "gpt-4*" }
 # Note: "default" applies to LLM calls too.
@@ -68,6 +76,24 @@ rules:
     match: { server: "server-filesystem", tool: "write_file" }
     when: { arg: path, not_path_under: "~/projects" }
     action: deny
+
+  # Secrets were read, then something is about to leave the machine.
+  - name: no-exfil-after-secrets
+    match: { tool: "*" }
+    when: [ { tainted_by: secrets }, { sends_out: true } ]
+    action: ask
+
+  # Web requests only to the hosts you expect.
+  # - name: known-hosts-only
+  #   match: { server: claude-code, tool: WebFetch }
+  #   when: { not_host_in: [github.com, "*.python.org"] }
+  #   action: ask
+
+  # A credential in what the agent sends to the model (LLM proxy).
+  # - name: no-secrets-to-models
+  #   match: { provider: "*" }
+  #   when: { contains_secret: true }
+  #   action: ask
 
   # A web page or file told the model what to do: ask before what comes next.
   # - name: confirm-after-injection

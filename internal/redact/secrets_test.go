@@ -56,3 +56,17 @@ func BenchmarkSecrets64K(b *testing.B) {
 		Secrets(s)
 	}
 }
+
+func TestMaskSecrets(t *testing.T) {
+	in := "deploy with AWS_ACCESS_KEY_ID=AKIAABCDEFGHIJKLMNOP and token: ghp_abcdefghijklmnopqrstuvwxyz0123456789, mail ana@example.com"
+	out, kinds := MaskSecrets(in)
+	if strings.Contains(out, "AKIA") || strings.Contains(out, "ghp_") || !strings.Contains(out, "ana@example.com") {
+		t.Fatalf("masked: %q", out)
+	}
+	if strings.Join(kinds, ",") != "aws-key,github-token" && strings.Join(kinds, ",") != "aws-key,github-token,secret" {
+		t.Fatalf("kinds: %v", kinds)
+	}
+	if out, kinds := MaskSecrets("password: required, see docs"); out != "password: required, see docs" || kinds != nil {
+		t.Fatalf("placeholder masked: %q %v", out, kinds)
+	}
+}

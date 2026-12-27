@@ -40,6 +40,7 @@ import (
 	"github.com/Andrej997/local-ai-monitor/internal/inject"
 	"github.com/Andrej997/local-ai-monitor/internal/mcp"
 	"github.com/Andrej997/local-ai-monitor/internal/policy"
+	"github.com/Andrej997/local-ai-monitor/internal/redact"
 	"github.com/Andrej997/local-ai-monitor/pkg/ext"
 )
 
@@ -73,6 +74,9 @@ type Config struct {
 	// for the model next to them.
 	InjectionScan bool
 	InjectionWarn bool
+	// MaskSecrets replaces the credentials in a request with redaction
+	// marks before it goes upstream (secrets.go).
+	MaskSecrets bool
 }
 
 // Proxy serves /<provider>/... and forwards to the provider's upstream.
@@ -81,6 +85,7 @@ type Proxy struct {
 	client *http.Client
 	traces *tracker
 	inj    injections
+	taint  taints
 }
 
 // New returns a Proxy.
@@ -217,11 +222,36 @@ func (p *Proxy) call(w http.ResponseWriter, r *http.Request, prov *provider, pat
 		}
 	}
 
+	// Secrets in what the request adds to the conversation. With masking
+	// on, the whole request is masked (the client resends the unmasked
+	// history every time) and the policy sees what is actually sent.
+	var turn any
+	if ep == epChat {
+		if p.cfg.MaskSecrets {
+			if masked, kinds, ok := maskBody(body); ok {
+				body = masked
+				sp.Attrs["secrets_masked"] = strings.Join(kinds, ",")
+			}
+		}
+		turn = newTurn(prov.name, path, body)
+		if kinds := redact.SecretsIn(turn); len(kinds) > 0 {
+			sp.Attrs["secrets"] = strings.Join(kinds, ",")
+			sp.Attrs["taint"], sp.Attrs["taint_source"] = policy.TaintSecrets, "a secret in the request ("+strings.Join(kinds, ", ")+")"
+			p.taint.mark(sp.TraceID, start, sp.Attrs["taint_source"])
+		}
+	}
+
 	pol := p.cfg.Policy()
 	req := policy.Request{Kind: policy.KindLLM, Provider: prov.name, Model: info.Model,
 		Client: sp.ClientName, Session: sp.TraceID}
+	if m, ok := turn.(map[string]any); ok {
+		req.Args = m // for contains_secret without arg
+	}
 	if pol.UsesInjection() {
 		req.InjectionSeen = p.inj.since(sp.TraceID, start)
+	}
+	if pol.UsesTaint() {
+		req.TaintSeen, req.TaintSource = p.taint.since(sp.TraceID, start)
 	}
 	d := policy.Decide(pol, p.cfg.Hook, req)
 	if d.Action == policy.ActionDeny || d.Action == policy.ActionAsk {

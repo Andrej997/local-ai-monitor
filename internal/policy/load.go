@@ -187,11 +187,21 @@ func parseRule(rr rawRule) (Rule, error) {
 	if err != nil {
 		return r, fmt.Errorf("when: %w", err)
 	}
+	// An LLM rule may test the new turn of a request for secrets
+	// (contains_secret without arg) and the session; every other condition
+	// tests tool arguments.
+	llm := m.Provider != "" || m.Model != ""
 	argConds := false
 	for _, c := range conds {
-		argConds = argConds || !c.sessionOnly()
+		if c.sessionOnly() || (llm && c.Op == "contains_secret" && c.Arg == "") || (llm && c.Op == "not_contains_secret" && c.Arg == "") {
+			continue
+		}
+		argConds = true
 	}
 	if argConds && m.Tool == "" && m.Server == "" {
+		if llm {
+			return r, errors.New("when: an LLM rule can test contains_secret (without arg), after_injection and tainted_by; the other conditions test tool arguments")
+		}
 		return r, errors.New("when: conditions test tool arguments, so the rule needs a tool or server match")
 	}
 	r.When = conds
@@ -212,8 +222,12 @@ func parseWhen(n yaml.Node) ([]Condition, error) {
 	}
 	var out []Condition
 	for _, item := range items {
-		var kv map[string]string
-		if err := item.Decode(&kv); err != nil {
+		var raw map[string]any
+		if err := item.Decode(&raw); err != nil {
+			return nil, fmt.Errorf("line %d: %w", item.Line, err)
+		}
+		kv, err := flatValues(raw)
+		if err != nil {
 			return nil, fmt.Errorf("line %d: %w", item.Line, err)
 		}
 		c, err := parseCondition(kv)
@@ -223,6 +237,31 @@ func parseWhen(n yaml.Node) ([]Condition, error) {
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// flatValues turns condition values into strings; a list (host_in) is
+// joined with commas.
+func flatValues(raw map[string]any) (map[string]string, error) {
+	kv := make(map[string]string, len(raw))
+	for k, v := range raw {
+		switch t := v.(type) {
+		case []any:
+			parts := make([]string, 0, len(t))
+			for _, e := range t {
+				s := fmt.Sprint(e)
+				if strings.Contains(s, ",") {
+					return nil, fmt.Errorf("%s: %q: a list item cannot contain a comma", k, s)
+				}
+				parts = append(parts, s)
+			}
+			kv[k] = strings.Join(parts, ",")
+		case nil:
+			kv[k] = ""
+		default:
+			kv[k] = fmt.Sprint(t)
+		}
+	}
+	return kv, nil
 }
 
 func parseCondition(kv map[string]string) (Condition, error) {
@@ -241,15 +280,19 @@ func parseCondition(kv map[string]string) (Condition, error) {
 		return c, errors.New("condition needs exactly one operator besides `arg`")
 	}
 	c.Op, c.Value = ops[0], kv[ops[0]]
-	if base := strings.TrimPrefix(c.Op, "not_"); flagOps[base] {
-		if c.Value != "true" {
-			return c, fmt.Errorf("%s: the only value is true (use not_%s for the opposite)", c.Op, base)
-		}
-		if base == "after_injection" && c.Arg != "" {
-			return c, fmt.Errorf("%s tests the session, not an argument: leave out `arg`", c.Op)
-		}
-	} else if c.Arg == "" {
-		return c, errors.New("condition needs `arg` (only contains_secret and after_injection may leave it out)")
+	base := strings.TrimPrefix(c.Op, "not_")
+	if flagOps[base] && c.Value != "true" {
+		return c, fmt.Errorf("%s: the only value is true (use not_%s for the opposite)", c.Op, base)
+	}
+	switch {
+	case noArgOps[base] && c.Arg != "":
+		return c, fmt.Errorf("%s tests the whole call or session, not one argument: leave out `arg`", c.Op)
+	case !noArgOps[base] && base != "contains_secret" && c.Arg == "":
+		return c, errors.New("condition needs `arg` (contains_secret, after_injection, tainted_by, sends_out and host_in leave it out)")
+	case base == "tainted_by" && !taintKinds[c.Value]:
+		return c, fmt.Errorf("%s: unknown kind %q (known: %s)", c.Op, c.Value, TaintSecrets)
+	case base == "host_in" && len(hostList(c.Value)) == 0:
+		return c, fmt.Errorf("%s: give a host or a list of hosts, e.g. [github.com, \"*.npmjs.org\"]", c.Op)
 	}
 
 	switch strings.TrimPrefix(c.Op, "not_") {

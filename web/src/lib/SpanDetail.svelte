@@ -19,7 +19,12 @@
   });
 
   // Attributes shown in their own form, or not useful to read raw.
-  const special = new Set(['tool_calls', 'tool_results', 'stop_reason', 'user_agent', 'approval', 'approval_wait_ms', 'source', 'injection', 'injection_match', 'injection_warned']);
+  const special = new Set(['tool_calls', 'tool_results', 'stop_reason', 'user_agent', 'approval', 'approval_wait_ms', 'source', 'injection', 'injection_match', 'injection_warned', 'taint', 'taint_source', 'dest', 'secrets', 'secrets_masked']);
+
+  // Data flow (internal/policy/flow.go): secrets read or sent, and where a call sends data.
+  let dests = $derived((span.attrs?.dest ?? '').split(',').filter(Boolean));
+  const destName = (d) => d === '?' ? 'a destination the arguments do not show' : d === 'web-search' ? 'a web search' : d.startsWith('mcp:') ? `the ${d.slice(4)} service (MCP)` : d;
+  let flow = $derived(!!(span.attrs?.taint || span.attrs?.secrets_masked || dests.length));
 
   // A result that looked like a prompt injection (internal/inject).
   const injectionText = {
@@ -189,6 +194,27 @@
         {llmCall ? 'agent task, this request included' : 'session'}.
         These are signals, not proof: a page about prompt injection is flagged too.
       </p>
+    </div>
+  {/if}
+
+  {#if flow}
+    <div class="explain flow" role="note">
+      {#if span.attrs?.taint && llmCall}
+        <p><Icon kind="key" /> <strong>This request sent secrets to the model</strong> ({(span.attrs.secrets ?? '').split(',').join(', ')}).
+          A provider rule with <code>when: {'{'} contains_secret: true {'}'}</code> can stop such requests;
+          <code>llm_proxy.mask_secrets: true</code> in <code>config.yaml</code> replaces them before they are sent.</p>
+      {:else if span.attrs?.taint}
+        <p><Icon kind="key" /> <strong>This call brought secrets into the session:</strong> <span class="mono">{span.attrs.taint_source}</span>.
+          For the next 24 hours, rules with <code>when: {'{'} tainted_by: secrets {'}'}</code> apply to this session, so a
+          later call that sends data out can be asked about.</p>
+      {/if}
+      {#if span.attrs?.secrets_masked}
+        <p><Icon kind="redacted" /> Secrets in the request were masked before it was sent: {span.attrs.secrets_masked.split(',').join(', ')}.</p>
+      {/if}
+      {#if dests.length}
+        <p><Icon kind="out" /> <strong>Sends data out</strong> to {dests.map(destName).join(', ')}.
+          <span class="small">Rules can test this with <code>sends_out: true</code> or an allowlist, <code>not_host_in: [...]</code>.</span></p>
+      {/if}
     </div>
   {/if}
 

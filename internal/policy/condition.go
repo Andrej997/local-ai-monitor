@@ -17,7 +17,9 @@ import (
 
 // Condition tests one argument of a tool call: `{arg: path, not_path_under: "~/projects"}`.
 // contains_secret may leave out arg to test every argument: `{contains_secret: true}`.
-// after_injection tests the session, not the arguments: `{after_injection: true}`.
+// after_injection and tainted_by test the session, not the arguments:
+// `{after_injection: true}`, `{tainted_by: secrets}`. sends_out, host_in
+// and not_host_in test where the call sends data (flow.go).
 type Condition struct {
 	Arg   string // dot path into the arguments, e.g. "options.path"; "" for all of them
 	Op    string
@@ -33,10 +35,19 @@ var knownOps = map[string]bool{
 	"path_under": true, "not_path_under": true,
 	"contains_secret": true, "not_contains_secret": true,
 	"after_injection": true, "not_after_injection": true,
+	"tainted_by": true, "not_tainted_by": true,
+	"sends_out": true, "not_sends_out": true,
+	"host_in": true, "not_host_in": true,
 }
 
 // flagOps take only the value true, and need no arg (contains_secret may have one).
-var flagOps = map[string]bool{"contains_secret": true, "after_injection": true}
+var flagOps = map[string]bool{"contains_secret": true, "after_injection": true, "sends_out": true}
+
+// noArgOps test the call or the session as a whole: they take no arg.
+var noArgOps = map[string]bool{"after_injection": true, "tainted_by": true, "sends_out": true, "host_in": true}
+
+// taintKinds are the values of tainted_by.
+var taintKinds = map[string]bool{TaintSecrets: true}
 
 // macOS and Windows file systems are case-insensitive by default, so
 // "/ETC/passwd" must count as being under "/etc".
@@ -45,7 +56,10 @@ var caseInsensitiveFS = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 func (c Condition) negated() bool { return strings.HasPrefix(c.Op, "not_") }
 
 // sessionOnly reports whether the condition looks at the session rather than the arguments.
-func (c Condition) sessionOnly() bool { return strings.TrimPrefix(c.Op, "not_") == "after_injection" }
+func (c Condition) sessionOnly() bool {
+	base := strings.TrimPrefix(c.Op, "not_")
+	return base == "after_injection" || base == "tainted_by"
+}
 
 // eval returns whether the condition holds and whether that answer is known.
 // A missing argument is known: positive ops fail and negated ops hold.
@@ -59,11 +73,55 @@ func (c Condition) eval(args map[string]any) (holds, known bool) {
 // condition found something (the kinds of secrets).
 func (c Condition) evalNote(r Request) (holds, known bool, note string) {
 	args := r.Args
-	if c.sessionOnly() {
+	switch strings.TrimPrefix(c.Op, "not_") {
+	case "after_injection":
 		if r.InjectionSeen && !c.negated() {
 			note = "a tool result in this session looked like a prompt injection"
 		}
 		return r.InjectionSeen != c.negated(), true, note
+	case "tainted_by":
+		if r.TaintSeen && !c.negated() {
+			note = "secrets were read earlier in this session"
+			if r.TaintSource != "" {
+				note += " (" + r.TaintSource + ")"
+			}
+		}
+		return r.TaintSeen != c.negated(), true, note
+	case "sends_out":
+		e := EgressOf(r.Server, r.Tool, args)
+		if e.Out && !c.negated() {
+			note = "it sends data out of the machine" + destNote(e)
+		}
+		return e.Out != c.negated(), true, note
+	case "host_in":
+		// Only calls that send out have a destination: for any other call
+		// both host_in and not_host_in are false.
+		e := EgressOf(r.Server, r.Tool, args)
+		if !e.Out {
+			return false, true, ""
+		}
+		allowed := hostList(c.Value)
+		var outside []string
+		for _, h := range e.Hosts {
+			in := false
+			for _, a := range allowed {
+				in = in || hostMatch(a, h)
+			}
+			if !in {
+				outside = append(outside, h)
+			}
+		}
+		all := len(outside) == 0 && !e.Unknown
+		if !c.negated() {
+			return all, true, ""
+		}
+		switch {
+		case len(outside) > 0:
+			note = "it sends data to " + strings.Join(outside, ", ") + ", which is not in the list"
+		case e.Unknown:
+			note = "it sends data out and the destination cannot be read from the arguments"
+		}
+		return !all, true, note
 	}
 	if strings.TrimPrefix(c.Op, "not_") == "contains_secret" {
 		var v any = args
@@ -98,6 +156,18 @@ func (c Condition) evalNote(r Request) (holds, known bool, note string) {
 		return !pos, true, ""
 	}
 	return pos, true, ""
+}
+
+func destNote(e Egress) string {
+	switch {
+	case len(e.Hosts) > 0 && e.Unknown:
+		return ": " + strings.Join(e.Hosts, ", ") + " and an unknown destination"
+	case len(e.Hosts) > 0:
+		return ": " + strings.Join(e.Hosts, ", ")
+	case e.Unknown:
+		return " (destination unknown)"
+	}
+	return ""
 }
 
 func (c Condition) positive(v string) (bool, bool) {

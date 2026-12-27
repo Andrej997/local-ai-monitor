@@ -88,6 +88,11 @@ type Request struct {
 	// InjectionWindow ago, looked like a prompt injection (condition
 	// after_injection). Callers set it only when the policy uses it.
 	InjectionSeen bool
+	// TaintSeen: secrets were read earlier in the same session, at most
+	// TaintWindow ago (SensitiveSource, or a secret in a tool result);
+	// TaintSource says where, for the reason. For tainted_by conditions.
+	TaintSeen   bool
+	TaintSource string
 
 	// For a simulation over recorded calls (internal/simulate):
 	// ArgsUnknown means the arguments were not stored, so a rule that tests
@@ -325,10 +330,16 @@ func (r Rule) testsArgs() bool {
 
 // UsesInjection reports whether a rule tests after_injection, so callers
 // look up Request.InjectionSeen only when it matters.
-func (p *Policy) UsesInjection() bool {
+func (p *Policy) UsesInjection() bool { return p.usesOp("after_injection") }
+
+// UsesTaint reports whether a rule tests tainted_by, so callers look up
+// Request.TaintSeen only when it matters.
+func (p *Policy) UsesTaint() bool { return p.usesOp("tainted_by") }
+
+func (p *Policy) usesOp(op string) bool {
 	for _, r := range p.Rules {
 		for _, c := range r.When {
-			if c.sessionOnly() {
+			if strings.TrimPrefix(c.Op, "not_") == op {
 				return true
 			}
 		}

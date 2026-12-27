@@ -316,6 +316,12 @@
               {#if r.attrs?.injection}
                 <span class="inj-flag" title={`The result may contain a prompt injection (${r.attrs.injection}). Open the request for details.`}><Icon kind="injection" />injection?</span>
               {/if}
+              {#if r.attrs?.taint}
+                <span class="inj-flag flow-flag" title={r.attrs.taint_source}><Icon kind="key" />{isLLM(r) ? 'secret sent' : 'secret read'}</span>
+              {/if}
+              {#if r.attrs?.dest}
+                <span class="inj-flag flow-flag" title={'Sends data to ' + r.attrs.dest.replaceAll(',', ', ').replace('?', 'an unknown destination')}><Icon kind="out" />{r.attrs.dest.split(',')[0] === '?' ? 'out' : r.attrs.dest.split(',')[0].replace(/^mcp:/, '')}{r.attrs.dest.split(',').length > 1 ? ' +' + (r.attrs.dest.split(',').length - 1) : ''}</span>
+              {/if}
               {#if r.redactions}
                 <span class="red-count" title={`${r.redactions} ${r.redactions === 1 ? 'value was' : 'values were'} redacted before storage. Open the request to see where.`}><Icon kind="redacted" />{r.redactions} redacted</span>
               {/if}

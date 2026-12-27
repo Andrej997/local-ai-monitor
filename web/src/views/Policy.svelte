@@ -39,6 +39,12 @@
     not_contains_secret: 'contains no secret',
     after_injection: 'a recent result in the session looked like a prompt injection',
     not_after_injection: 'no recent result in the session looked like a prompt injection',
+    tainted_by: 'the session read secrets',
+    not_tainted_by: 'the session read no secrets',
+    sends_out: 'it sends data off this machine',
+    not_sends_out: 'it does not send data off this machine',
+    host_in: 'it sends only to',
+    not_host_in: 'it sends somewhere other than',
   };
 
   // Simulation: replay recorded calls through an edited copy of the policy.
@@ -163,8 +169,10 @@
                 when
                 {#each r.when as c, j}
                   {#if j > 0}and{/if}
-                  {#if c.op.endsWith('after_injection')}
+                  {#if c.op.endsWith('after_injection') || c.op.endsWith('tainted_by') || c.op.endsWith('sends_out')}
                     {opText[c.op]}
+                  {:else if c.op.endsWith('host_in')}
+                    {opText[c.op]} <code>{c.value.split(',').join(', ')}</code>
                   {:else if c.op.endsWith('contains_secret')}
                     {#if c.arg}<code>{c.arg}</code>{:else}any argument{/if} {opText[c.op]}
                   {:else}

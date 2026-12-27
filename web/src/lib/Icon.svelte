@@ -31,6 +31,12 @@
     <path d="M8 .9l7.1 7.1L8 15.1.9 8z" fill="currentColor" stroke="currentColor" stroke-linejoin="round" />
     <path d="M8 4.5v4.2" stroke="#fff" stroke-width="1.7" stroke-linecap="round" />
     <circle cx="8" cy="11.4" r=".95" fill="#fff" />
+  {:else if kind === 'key'}
+    <circle cx="5.2" cy="8" r="3.4" fill="none" stroke="currentColor" stroke-width="1.7" />
+    <path d="M8.5 8h6.1M12.4 8v2.6M14.6 8v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none" />
+  {:else if kind === 'out'}
+    <path d="M9.5 2.5h4v4M13.4 2.6 7.6 8.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M12 9.5v3.2a1 1 0 0 1-1 1H3.3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none" />
   {:else if kind === 'conditional'}
     <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.6" />
     <path d="M8 1.8a6.2 6.2 0 0 1 0 12.4z" fill="currentColor" />

@@ -22,6 +22,7 @@ It is a single Go binary with a local web UI. No account, no cloud, no telemetry
 - **Every tool call, in one place:** MCP servers over stdio and Streamable HTTP, and with the Claude Code hook also Claude Code's built-in tools (Bash, Write, Edit…), claude.ai connectors and plugins.
 - **Policy in YAML:** `allow`, `deny` or `ask` by server, tool, arguments (`path_under`, `regex`, …), LLM provider or model.
 - **Stops secrets from leaving:** a rule with `contains_secret` asks or blocks when an API key, token, private key or password is about to go out in a tool call, such as a `curl` command or a web request. Dry-run mode to see what would be blocked. Changes apply within a second; an invalid policy blocks everything (fail-closed).
+- **Read a secret, then send it out:** the monitor notes when a session reads credentials (`.env`, `~/.ssh`, `~/.aws`, `printenv`, a key in a tool result) and which calls send data off the machine, and to where. A rule can ask before anything leaves a session that read secrets, or allow web requests only to the hosts you list. Secrets on their way to a model are recorded too, and can be blocked or masked.
 - **Approve risky calls:** `ask` rules hold a call until you click Allow or Deny in the web UI, with a desktop notification.
 - **Flags prompt injection:** tool results (web pages, files, e-mails) are scanned for text written to steer the model: "ignore previous instructions", "do not tell the user", hidden Unicode, instructions in HTML comments or base64. The call is marked, the model gets a warning, and an `after_injection` rule can ask before what comes next.
 - **Rules from real calls:** open a call and get the YAML of a rule that matches it, with how many recorded calls it would have caught. Replay the recorded calls through a draft policy before you enforce it, in the UI or with `monitor policy simulate`.
@@ -133,7 +134,7 @@ The policy works like this:
 - **Blocked tool calls are not sent to the server.** The agent gets a tool error that names the rule, so the model can adapt.
 - **Tools that are always denied are hidden** from `tools/list`.
 - **`path_under` / `not_path_under` clean `..` before comparing.** On macOS and Windows they also ignore case. Relative paths count as suspicious: deny rules apply to them, allow rules don't.
-- **Condition operators:** `equals`, `prefix`, `contains`, `regex`, `path_under`, `contains_secret`, `after_injection`, plus a `not_` form of each.
+- **Condition operators:** `equals`, `prefix`, `contains`, `regex`, `path_under`, `contains_secret`, `after_injection`, `tainted_by`, `sends_out`, `host_in`, plus a `not_` form of each.
 
 ### Secrets leaving the machine
 
@@ -147,6 +148,39 @@ The policy works like this:
 ```
 
 The reason names what was found, e.g. `rule "secrets-in-tool-calls" requires approval (the arguments contain a secret: github-token)`. It catches a key pasted into a `curl` command, sent in a web request or an e-mail, or written to a file; to let your project's own `.env` be written, put an `allow` rule for that path above it.
+
+### Read a secret, then send it out
+
+A key that is copied by hand into a `curl` command is caught by `contains_secret`. An agent that reads `.env` and then uploads a file, or sends an e-mail that sums it up, is not: what goes out no longer looks like a key. So the monitor follows the session instead:
+
+- **Where secrets come in.** A call reads credentials when it reads a credential file (`.env` and `.env.*` except `.env.example` and the like, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.config/gcloud`, `~/.docker`, `.netrc`, `.npmrc`, `*.pem`, `*.key`, `id_rsa`, `credentials.json`…), runs a command that prints secrets (`printenv`, `env`, `security find-generic-password`, `gh auth token`, `gcloud auth print-access-token`…), or gets a result with a credential in it. The call is marked *secret read*.
+- **Where data goes out.** `WebFetch` and `WebSearch`; shell commands with `curl`, `wget`, `nc`, `ssh`, `scp`, `rsync`, `git push`/`clone`/`fetch`, `gh`, `npm publish`, `docker push`, cloud CLIs; MCP tools with a `url` argument or a name that starts with `send`, `post`, `reply`, `forward`, `upload`, `publish`, `share`, `comment`…. The destination (host, `mcp:<server>`, or `?` when the arguments do not show it) is stored with the call. Requests to `localhost` do not count.
+
+```yaml
+  - name: no-exfil-after-secrets            # in the policy that `monitor policy init` writes
+    match: { tool: "*" }
+    when: [ { tainted_by: secrets }, { sends_out: true } ]   # read secrets in the last 24 hours, now sends data out
+    action: ask
+  - name: known-hosts-only
+    match: { server: claude-code, tool: WebFetch }
+    when: { not_host_in: [github.com, "*.python.org"] }     # "*.x.com" covers x.com and every name under it
+    action: ask
+```
+
+The reason says both halves, e.g. `secrets were read earlier in this session (~/.aws/credentials); it sends data out of the machine: paste.example`. A destination the arguments do not show (`git push origin`, `curl $URL`) counts as not in the list. A session stays marked for 24 hours, because what the model read stays in its context; local work (`go test`, editing files) goes on as before. Through the hook the session is the Claude Code session; through `monitor wrap` it is the server process.
+
+These are heuristics over ordinary commands: a script that reads the key and uploads it in one step, or a destination built at run time, can get past them. Like the self-protection, they catch mistakes and the plain cases.
+
+**Secrets sent to a model.** The LLM proxy checks what each request adds to the conversation (the new messages, not the resent history). A credential there marks the request (*secret sent*) and the agent task, so `tainted_by: secrets` works on LLM rules too, and a provider rule with `contains_secret: true` can ask or block before the request leaves:
+
+```yaml
+  - name: no-secrets-to-models
+    match: { provider: "*" }
+    when: { contains_secret: true }
+    action: ask
+```
+
+With `llm_proxy.mask_secrets: true` in `config.yaml` the proxy replaces every credential in a request (history included, since clients resend it) with a `[REDACTED:<kind>]` mark before it goes upstream; the policy then sees the masked request. E-mail addresses and other personal data are left alone, and so are images, files and the model's signed reasoning blocks. Off by default: the model cannot use a masked key either.
 
 ### Ask before running
 
@@ -182,7 +216,7 @@ A web page, file, issue or e-mail can carry text written for the AI that reads i
 - phrases from the language packs (key `injection`, English and Serbian built in): instructions to drop earlier instructions, text addressed to an AI, requests to keep something from the user, requests to send keys or files somewhere;
 - invisible Unicode that can carry text (tag characters, runs of zero-width characters, bidirectional overrides), instructions inside HTML comments or base64 blocks, and chat-format markers such as `<|im_start|>` or `[INST]`.
 
-A hit marks the call (*injection?* in the UI, filter `status=injection`), and the model gets a warning next to the result to treat it as data: `additionalContext` in Claude Code, an extra text item in an MCP result, a text block after the tool results in an LLM request (the only change the LLM proxy ever makes to a request). Results that only echo what the agent itself wrote (Write, Edit, the edit diff of a Bash command) are not scanned. To hold what comes next for your answer:
+A hit marks the call (*injection?* in the UI, filter `status=injection`), and the model gets a warning next to the result to treat it as data: `additionalContext` in Claude Code, an extra text item in an MCP result, a text block after the tool results in an LLM request (besides masking secrets when you turn that on, the only change the LLM proxy makes to a request). Results that only echo what the agent itself wrote (Write, Edit, the edit diff of a Bash command) are not scanned. To hold what comes next for your answer:
 
 ```yaml
   - name: confirm-after-injection
@@ -393,6 +427,8 @@ injection:
   scan: true           # look for prompt injection in tool results
   warn: true           # and warn the model next to the result
 self_protection: true  # ask before an agent changes the monitor itself
+llm_proxy:
+  mask_secrets: false  # replace credentials in LLM requests before they are sent
 ```
 
 ## Environment
@@ -415,6 +451,7 @@ self_protection: true  # ask before an agent changes the monitor itself
 | `MONITOR_ASK_TIMEOUT` | `60s` |
 | `MONITOR_INJECTION_SCAN` / `MONITOR_INJECTION_WARN` | `true` |
 | `MONITOR_SELF_PROTECTION` | `true` |
+| `MONITOR_LLM_MASK_SECRETS` | `false` |
 
 ## How it works
 

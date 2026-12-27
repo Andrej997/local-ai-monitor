@@ -213,3 +213,61 @@ func SecretMarks(v any) []string {
 	walk(v)
 	return sortedKinds(found)
 }
+
+// MaskSecrets replaces the credentials in s with redaction marks and
+// returns the kinds it replaced. Unlike String it leaves personal data
+// (e-mail addresses, card numbers) alone: it is for text that must still
+// work, such as a prompt on its way to a model.
+func MaskSecrets(s string) (string, []string) {
+	if s == "" {
+		return s, nil
+	}
+	lower := strings.ToLower(s)
+	found := map[string]bool{}
+	for _, p := range patterns {
+		if !secretKinds[p.kind] || !hinted(s, lower, p.kind) {
+			continue
+		}
+		idx := p.re.FindAllStringSubmatchIndex(s, -1)
+		if idx == nil {
+			continue
+		}
+		var b strings.Builder
+		last, changed := 0, false
+		for _, m := range idx {
+			start, end := m[0], m[1]
+			if p.group > 0 {
+				if start, end = m[2*p.group], m[2*p.group+1]; start < 0 {
+					continue
+				}
+			}
+			v := s[start:end]
+			if start < last || strings.HasPrefix(v, "[REDACTED:") || !plausibleMatch(p.kind, v) {
+				continue
+			}
+			b.WriteString(s[last:start])
+			b.WriteString(Mark(p.kind))
+			last, changed = end, true
+			found[p.kind] = true
+		}
+		if changed {
+			b.WriteString(s[last:])
+			s = b.String()
+			lower = strings.ToLower(s)
+		}
+	}
+	return s, sortedKinds(found)
+}
+
+// plausibleMatch applies the checks of secretsIn to one match.
+func plausibleMatch(kind, v string) bool {
+	switch kind {
+	case "openai-key":
+		return !strings.HasPrefix(v, "sk-ant-")
+	case "secret", "bearer":
+		return plausibleSecret(v, 8)
+	case "url-credentials":
+		return plausibleSecret(v, 6)
+	}
+	return true
+}

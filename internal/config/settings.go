@@ -58,6 +58,10 @@ type Settings struct {
 	// SelfProtection asks before an agent changes the monitor's own files,
 	// hooks or service (policy.Protection).
 	SelfProtection bool
+	// MaskSecrets: the LLM proxy replaces credentials (keys, tokens,
+	// passwords) in a request with redaction marks before it reaches the
+	// provider. Off by default: the model then cannot use them either.
+	MaskSecrets bool
 
 	Source string // config file that was read; "" if none
 }
@@ -106,6 +110,9 @@ type rawSettings struct {
 		Warn *bool `yaml:"warn"`
 	} `yaml:"injection"`
 	SelfProtection *bool `yaml:"self_protection"`
+	LLMProxy       struct {
+		MaskSecrets *bool `yaml:"mask_secrets"`
+	} `yaml:"llm_proxy"`
 }
 
 // Where a Claude Code hook asks for approval.
@@ -216,6 +223,9 @@ func (s *Settings) parse(data []byte) error {
 	if raw.SelfProtection != nil {
 		s.SelfProtection = *raw.SelfProtection
 	}
+	if raw.LLMProxy.MaskSecrets != nil {
+		s.MaskSecrets = *raw.LLMProxy.MaskSecrets
+	}
 	return nil
 }
 
@@ -230,6 +240,7 @@ func (s *Settings) applyEnv() error {
 		{"MONITOR_INJECTION_SCAN", &s.InjectionScan},
 		{"MONITOR_INJECTION_WARN", &s.InjectionWarn},
 		{"MONITOR_SELF_PROTECTION", &s.SelfProtection},
+		{"MONITOR_LLM_MASK_SECRETS", &s.MaskSecrets},
 	} {
 		if v, ok := os.LookupEnv(e.name); ok && v != "" {
 			b, err := strconv.ParseBool(v)

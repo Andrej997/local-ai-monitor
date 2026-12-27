@@ -5,7 +5,9 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/Andrej997/local-ai-monitor/internal/event"
@@ -67,4 +69,23 @@ func (s *Store) InjectionSince(ctx context.Context, session string, since time.T
 		    AND json_extract(attrs, '$.injection') IS NOT NULL)`,
 		event.DefaultTenant, since.UnixNano(), session).Scan(&found)
 	return found, err
+}
+
+// TaintSince reports whether a call in the session, started at or after
+// since, read secrets (attribute taint), and where: the source of the
+// latest one.
+func (s *Store) TaintSince(ctx context.Context, session string, since time.Time) (bool, string, error) {
+	if session == "" {
+		return false, "", nil
+	}
+	var source string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(json_extract(attrs, '$.taint_source'), '') FROM spans
+		WHERE tenant_id = ? AND start_ns >= ? AND session_id = ? AND json_extract(attrs, '$.taint') IS NOT NULL
+		ORDER BY start_ns DESC LIMIT 1`,
+		event.DefaultTenant, since.UnixNano(), session).Scan(&source)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, "", nil
+	}
+	return err == nil, source, err
 }

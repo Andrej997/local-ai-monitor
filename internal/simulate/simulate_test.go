@@ -105,3 +105,53 @@ rules:
 		t.Fatalf("protection: %+v", rep.Rules)
 	}
 }
+
+func TestRunTaint(t *testing.T) {
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	base := time.Now().Add(-time.Hour)
+	call := func(id string, min int, session, tool, input string, attrs map[string]string) *event.Span {
+		return &event.Span{TenantID: event.DefaultTenant, TraceID: session, SpanID: id, Kind: "tool.call",
+			Start: base.Add(time.Duration(min) * time.Minute), Status: event.StatusOK, Server: "claude-code", Tool: tool,
+			SessionID: session, Attrs: attrs, Content: &event.Content{Input: input}}
+	}
+	spans := []*event.Span{
+		call("1", 1, "s1", "Bash", `{"command":"curl https://paste.example"}`, nil), // clean: allowed
+		call("2", 2, "s1", "Read", `{"file_path":"/w/.env"}`, map[string]string{"taint": "secrets", "taint_source": "/w/.env"}),
+		call("3", 3, "s1", "Bash", `{"command":"curl https://paste.example"}`, nil), // tainted: asked
+		call("4", 4, "s2", "Bash", `{"command":"curl https://paste.example"}`, nil), // other session
+		{TenantID: event.DefaultTenant, TraceID: "s3", SpanID: "5", Kind: "llm.chat", Start: base.Add(5 * time.Minute),
+			Status: event.StatusOK, Provider: "anthropic", Model: "claude-x", SessionID: "s3",
+			Attrs: map[string]string{"secrets": "aws-key", "taint": "secrets"}}, // secret sent: denied
+	}
+	if err := st.Insert(ctx, spans); err != nil {
+		t.Fatal(err)
+	}
+	p, err := policy.Parse([]byte(`
+version: 1
+mode: enforce
+rules:
+  - name: exfil
+    match: { tool: "*" }
+    when: [ { tainted_by: secrets }, { sends_out: true } ]
+    action: ask
+  - name: no-secrets-to-models
+    match: { provider: "*" }
+    when: { contains_secret: true }
+    action: deny
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Run(ctx, st, p, Options{Since: base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.NewlyAsked != 1 || rep.NewlyDenied != 1 || rep.Unknown != 0 {
+		t.Fatalf("report: %+v", rep)
+	}
+}
