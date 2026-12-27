@@ -5,6 +5,7 @@ package sqlite
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/Andrej997/local-ai-monitor/internal/event"
@@ -14,8 +15,14 @@ import (
 // started (Claude Code reports start and end in separate hook processes).
 // dur < 0 means: measure from the stored start to end. A call that was
 // handed to the client's own prompt ("asked_in_claude") ran, so it was
-// approved. It returns false when no such span exists.
-func (s *Store) CompleteToolCall(ctx context.Context, spanID string, end time.Time, dur time.Duration, status, errMsg, output string) (bool, error) {
+// approved. attrs are added to the span's attributes (may be nil). It
+// returns false when no such span exists.
+func (s *Store) CompleteToolCall(ctx context.Context, spanID string, end time.Time, dur time.Duration, status, errMsg, output string, attrs map[string]string) (bool, error) {
+	extra := "{}"
+	if len(attrs) > 0 {
+		b, _ := json.Marshal(attrs)
+		extra = string(b)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -25,10 +32,10 @@ func (s *Store) CompleteToolCall(ctx context.Context, spanID string, end time.Ti
 		UPDATE spans SET
 		    duration_ns = CASE WHEN ? >= 0 THEN ? ELSE MAX(0, ? - start_ns) END,
 		    status = ?, error = ?,
-		    attrs = CASE WHEN json_extract(attrs, '$.approval') = 'asked_in_claude'
-		                 THEN json_set(attrs, '$.approval', 'approved') ELSE attrs END
+		    attrs = json_patch(CASE WHEN json_extract(attrs, '$.approval') = 'asked_in_claude'
+		                 THEN json_set(attrs, '$.approval', 'approved') ELSE attrs END, ?)
 		WHERE span_id = ? AND tenant_id = ? AND status != 'blocked'`,
-		int64(dur), int64(dur), end.UnixNano(), status, errMsg, spanID, event.DefaultTenant)
+		int64(dur), int64(dur), end.UnixNano(), status, errMsg, extra, spanID, event.DefaultTenant)
 	if err != nil {
 		return false, err
 	}
@@ -46,4 +53,18 @@ func (s *Store) CompleteToolCall(ctx context.Context, spanID string, end time.Ti
 		}
 	}
 	return true, tx.Commit()
+}
+
+// InjectionSince reports whether a call in the session, started at or after
+// since, returned a result that looked like a prompt injection.
+func (s *Store) InjectionSince(ctx context.Context, session string, since time.Time) (bool, error) {
+	if session == "" {
+		return false, nil
+	}
+	var found bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS(SELECT 1 FROM spans WHERE tenant_id = ? AND start_ns >= ? AND session_id = ?
+		    AND json_extract(attrs, '$.injection') IS NOT NULL)`,
+		event.DefaultTenant, since.UnixNano(), session).Scan(&found)
+	return found, err
 }

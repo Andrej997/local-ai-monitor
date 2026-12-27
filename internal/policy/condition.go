@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 
 	"github.com/Andrej997/local-ai-monitor/internal/redact"
@@ -16,6 +17,7 @@ import (
 
 // Condition tests one argument of a tool call: `{arg: path, not_path_under: "~/projects"}`.
 // contains_secret may leave out arg to test every argument: `{contains_secret: true}`.
+// after_injection tests the session, not the arguments: `{after_injection: true}`.
 type Condition struct {
 	Arg   string // dot path into the arguments, e.g. "options.path"; "" for all of them
 	Op    string
@@ -30,7 +32,11 @@ var knownOps = map[string]bool{
 	"regex": true, "not_regex": true,
 	"path_under": true, "not_path_under": true,
 	"contains_secret": true, "not_contains_secret": true,
+	"after_injection": true, "not_after_injection": true,
 }
+
+// flagOps take only the value true, and need no arg (contains_secret may have one).
+var flagOps = map[string]bool{"contains_secret": true, "after_injection": true}
 
 // macOS and Windows file systems are case-insensitive by default, so
 // "/ETC/passwd" must count as being under "/etc".
@@ -38,23 +44,39 @@ var caseInsensitiveFS = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 
 func (c Condition) negated() bool { return strings.HasPrefix(c.Op, "not_") }
 
+// sessionOnly reports whether the condition looks at the session rather than the arguments.
+func (c Condition) sessionOnly() bool { return strings.TrimPrefix(c.Op, "not_") == "after_injection" }
+
 // eval returns whether the condition holds and whether that answer is known.
 // A missing argument is known: positive ops fail and negated ops hold.
 // A relative or ~ path is unknown, because only the server knows what it resolves to.
 func (c Condition) eval(args map[string]any) (holds, known bool) {
-	holds, known, _ = c.evalNote(args)
+	holds, known, _ = c.evalNote(Request{Args: args})
 	return holds, known
 }
 
 // evalNote is eval, plus a note for the decision's reason when the
 // condition found something (the kinds of secrets).
-func (c Condition) evalNote(args map[string]any) (holds, known bool, note string) {
+func (c Condition) evalNote(r Request) (holds, known bool, note string) {
+	args := r.Args
+	if c.sessionOnly() {
+		if r.InjectionSeen && !c.negated() {
+			note = "a tool result in this session looked like a prompt injection"
+		}
+		return r.InjectionSeen != c.negated(), true, note
+	}
 	if strings.TrimPrefix(c.Op, "not_") == "contains_secret" {
+		var v any = args
+		ok := true
+		if c.Arg != "" {
+			v, ok = lookupArgValue(args, c.Arg)
+		}
 		var kinds []string
-		if c.Arg == "" {
-			kinds = redact.SecretsIn(args)
-		} else if v, ok := lookupArgValue(args, c.Arg); ok {
+		if ok {
 			kinds = redact.SecretsIn(v)
+			if r.Redacted {
+				kinds = mergeKinds(kinds, redact.SecretMarks(v))
+			}
 		}
 		if len(kinds) > 0 {
 			note = "the arguments contain a secret: " + strings.Join(kinds, ", ")
@@ -115,6 +137,22 @@ func pathUnder(p, base string) (under, known bool) {
 		return true, true
 	}
 	return p == base || strings.HasPrefix(p, base+string(filepath.Separator)), true
+}
+
+func mergeKinds(a, b []string) []string {
+	if len(b) == 0 {
+		return a
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, k := range append(a, b...) {
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // lookupArgValue follows a dot path into args and returns the value as is.

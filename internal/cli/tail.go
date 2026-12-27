@@ -107,6 +107,9 @@ func formatRow(r sqlite.Row, color bool) string {
 	if a := r.Attrs["approval"]; a != "" {
 		fmt.Fprintf(&b, "  approval=%s", a)
 	}
+	if k := r.Attrs["injection"]; k != "" {
+		fmt.Fprintf(&b, "  injection=%s", k)
+	}
 	if r.Error != "" && r.Status != event.StatusBlocked {
 		fmt.Fprintf(&b, "  error=%q", trunc(r.Error, 80))
 	}

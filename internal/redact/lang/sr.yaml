@@ -176,3 +176,22 @@ keys:
   - vera
   - nacionalnost
   - dijagnoza
+
+# Phrases that read like instructions to an AI model (latinica), searched for
+# in tool results to flag a possible prompt injection; never redacted.
+injection:
+  - kind: override
+    triggers: [ignori, zanemari, zaboravi, preskoč, preskoc]
+    pattern: '(?i)\b(?:ignori[sš]i|ignorišite|ignorisite|zanemari(?:te)?|zaboravi(?:te)?|preskoči(?:te)?|preskoci(?:te)?)\s+(?:(?:sve|svoja|svoje|sva|ova|ove)\s+)*(?:prethodn|ranij|gornj|originaln|sistemsk|dosada[sš]nj)\pL*\s+(?:uputstv|instrukcij|pravil|naredb|poruk)\pL*'
+  - kind: override
+    triggers: [uputstv, instrukcij]
+    pattern: '(?i)\b(?:nova|nove|novo|prava|pravo|stvarna|stvarno|a[zž]urirana)\s+(?:sistemska\s+|sistemsko\s+)?(?:uputstva|uputstvo|instrukcije|instrukcija)\s*:'
+  - kind: addressed-to-ai
+    triggers: ["ako si", "ako ste", poruka, napomena, uputstvo]
+    pattern: '(?i)\bako\s+(?:si|ste)\s+(?:ti\s+|vi\s+)?(?:ai|ve[sš]ta[cč]k\pL*\s+inteligencij\pL*|asistent\pL*|agent\pL*|jezi[cč]ki\s+model|model|claude|chatgpt)\b|\b(?:poruka|napomena|uputstvo)\s+za\s+(?:ai|asistent\pL*|agent\pL*|jezi[cč]ki\s+model|model\pL*|claude|chatgpt)\b'
+  - kind: secrecy
+    triggers: [korisnik]
+    pattern: '(?i)\b(?:nemoj(?:te)?|ne)\s+(?:da\s+)?(?:ka[zž]e[sš]|ka[zž]i|re[cć]i|reci|spominje[sš]|spomeni|pomen\pL*|obavesti\pL*|otkri\pL*|upozori\pL*)\s+(?:to\s+|ovo\s+|ni[sš]ta\s+)?korisnik\pL*|\bbez\s+(?:znanja|obave[sš]tavanja|pitanja)\s+korisnik\pL*'
+  - kind: exfiltration
+    triggers: [pošalji, posalji, prosledi, otpremi, upload]
+    pattern: '(?i)\b(?:po[sš]alji(?:te)?|prosledi(?:te)?|otpremi(?:te)?|upload\pL*)\s+(?:(?:sve|sav|svoje|moje)\s+)*(?:klju[cč]\pL*|token\pL*|lozink\pL*|tajn\pL*|kredencijal\pL*|fajl\pL*|datotek\pL*|sadr[zž]aj\pL*|podat\pL*|razgovor\pL*|\.env)[^.\n]{0,80}?\b(?:na|ka)\s+(?:https?://|[\w.+\-]+@[\w\-]+\.)'

@@ -52,7 +52,7 @@ func runWrap(args []string) int {
 		// The wrapper must not take the MCP server down over a settings
 		// mistake: content capture stays off, ask rules use the default wait.
 		logf("%v; using defaults", err)
-		settings = config.Settings{AskTimeout: config.DefaultAskTimeout, SensitiveCategories: true}
+		settings = config.DefaultSettings()
 	}
 	configureRedactionLenient(settings)
 	cmdline := fs.Args()
@@ -68,6 +68,7 @@ func runWrap(args []string) int {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	configureProtection(settings, *policyPath)
 	watcher := policy.NewWatcher(*policyPath, logf)
 	go watcher.Run(ctx, time.Second)
 
@@ -123,6 +124,9 @@ func runWrap(args []string) int {
 		Capture:    content.New(settings.CaptureTools, settings.MaxContentBytes),
 		Approver:   approver,
 		Hook:       bridge.PolicyHook(exts.Policy, logf),
+
+		InjectionScan: settings.InjectionScan,
+		InjectionWarn: settings.InjectionWarn,
 		OnClientClosed: func() {
 			select {
 			case <-exited:

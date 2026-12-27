@@ -21,6 +21,8 @@ type Counts struct {
 	Errors     int64 `json:"errors"`
 	// Redacted counts the values redacted in captured content.
 	Redacted int64 `json:"redacted"`
+	// Injection counts results that looked like a prompt injection.
+	Injection int64 `json:"injection"`
 }
 
 // CountsSince totals the requests that started at or after since.
@@ -31,10 +33,11 @@ func (s *Store) CountsSince(ctx context.Context, since time.Time) (Counts, error
 		       COALESCE(SUM(status = 'blocked'), 0),
 		       COALESCE(SUM(`+wouldBlockSQL+`), 0),
 		       COALESCE(SUM(status = 'error'), 0),
+		       COALESCE(SUM(`+injectionSQL+`), 0),
 		       (SELECT COALESCE(SUM(redactions), 0) FROM span_content WHERE tenant_id = ? AND start_ns >= ?)
 		FROM spans WHERE tenant_id = ? AND start_ns >= ?`,
 		event.DefaultTenant, since.UnixNano(), event.DefaultTenant, since.UnixNano(),
-	).Scan(&c.Total, &c.Blocked, &c.WouldBlock, &c.Errors, &c.Redacted)
+	).Scan(&c.Total, &c.Blocked, &c.WouldBlock, &c.Errors, &c.Injection, &c.Redacted)
 	return c, err
 }
 

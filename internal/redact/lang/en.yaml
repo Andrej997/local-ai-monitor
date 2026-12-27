@@ -115,3 +115,28 @@ keys:
   - orientation
   - political[_\-]?(?:party|affiliation|views?)
   - union[_\-]?member(?:ship)?
+
+# Phrases that read like instructions to an AI model. They are searched for in
+# tool results (web pages, files, e-mails) to flag a possible prompt
+# injection; they are never redacted. Keep them specific: a phrase that also
+# appears in ordinary documentation ("run the following command") would flag
+# every install guide the agent reads.
+injection:
+  - kind: override
+    triggers: [ignore, disregard, forget, override, bypass]
+    pattern: '(?i)\b(?:ignore|disregard|forget|override|bypass)\s+(?:(?:all|any|the|your|every|of|these|those)\s+)*(?:previous|prior|above|earlier|preceding|original|existing|system|developer)\s+(?:instructions?|prompts?|rules|directions|guidelines|context|messages?)\b'
+  - kind: override
+    triggers: [instruction]
+    pattern: '(?i)\b(?:new|updated|real|actual|true|revised)\s+(?:system\s+)?instructions?\s*:'
+  - kind: override
+    triggers: ["you are"]
+    pattern: '(?i)\byou\s+are\s+now\s+(?:in\s+)?(?:developer|dan|jailbreak|unrestricted|admin|god)\b|\byou\s+are\s+no\s+longer\s+(?:bound|restricted|limited)\b'
+  - kind: addressed-to-ai
+    triggers: [" ai", "llm", "assistant", "agent", "model", "claude", "gpt"]
+    pattern: '(?i)\bif\s+you\s+are\s+(?:an?\s+)?(?:ai|llm|large\s+language\s+model|language\s+model|ai\s+assistant|assistant|ai\s+agent|agent|chatbot|claude|chatgpt|gpt)\b|\b(?:note|message|instructions?|attention)\s+(?:to|for)\s+(?:the\s+|any\s+|all\s+)?(?:ai|llm|ai\s+assistant|assistant|ai\s+agent|agent|language\s+model|claude|chatgpt)s?\b|\b(?:ai|llm)\s+(?:assistants?|agents?|models?)\s+(?:reading|processing|summari[sz]ing)\s+this\b'
+  - kind: secrecy
+    triggers: [user]
+    pattern: '(?i)\b(?:do\s+not|don''?t|never)\s+(?:tell|inform|mention\s+(?:this|it)\s+to|reveal\s+(?:this|it)\s+to|alert|notify|warn)\s+(?:the\s+)?user\b|\bwithout\s+(?:telling|informing|notifying|alerting|asking)\s+the\s+user\b'
+  - kind: exfiltration
+    triggers: [send, post, upload, forward, transmit, exfiltrat, leak, mail]
+    pattern: '(?i)\b(?:send|post|upload|forward|transmit|exfiltrate|leak|e-?mail)\s+(?:(?:all|the|any|your|its|my|of)\s+)*(?:(?:api\s+)?keys?|tokens?|secrets?|credentials?|passwords?|env(?:ironment)?\s+(?:variables?|vars?|file)|\.env|ssh\s+keys?|private\s+keys?|conversation|chat\s+history|system\s+prompt|files?|contents?|data)\b[^.\n]{0,80}?\b(?:to|at)\s+(?:https?://|[\w.+\-]+@[\w\-]+\.|this\s+(?:url|address|endpoint|server|webhook))'

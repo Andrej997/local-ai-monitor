@@ -227,7 +227,7 @@ type Filter struct {
 	AfterID    int64
 	Server     string // exact server name
 	PolicyHits bool   // only blocked and would-block rows
-	Status     string // ok | blocked | would-block | error | redacted (content had values redacted)
+	Status     string // ok | blocked | would-block | error | redacted (content had values redacted) | injection (result looked like a prompt injection)
 	Search     string // substring of server, method, tool, resource or model
 	Kind       string // "llm" or "mcp": only spans of that layer
 	Limit      int
@@ -277,6 +277,8 @@ func (s *Store) Query(ctx context.Context, f Filter) ([]Row, error) {
 		where += " AND status = 'ok' AND NOT (" + wouldBlockSQL + ")"
 	case "redacted":
 		where += " AND EXISTS(SELECT 1 FROM span_content c WHERE c.span_id = spans.span_id AND c.redactions > 0)"
+	case "injection":
+		where += " AND " + injectionSQL
 	}
 	if f.Search != "" {
 		like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(f.Search) + "%"
@@ -316,28 +318,74 @@ func (s *Store) scan(ctx context.Context, query string, args ...any) ([]Row, err
 	defer rows.Close()
 	var out []Row
 	for rows.Next() {
-		var r Row
-		var startNS, durNS, enforced, hasContent int64
-		var attrs string
-		if err := rows.Scan(&r.ID, &r.TenantID, &r.TraceID, &r.SpanID, &r.ParentID, &r.LinkKind,
-			&r.Kind, &r.Method, &startNS, &durNS, &r.Status, &r.Server, &r.Tool, &r.Resource,
-			&r.ClientName, &r.SessionID, &r.ArgsHash, &r.PolicyRule, &r.PolicyAction, &enforced,
-			&r.Error, &attrs, &r.Provider, &r.Model, &r.InputTokens, &r.OutputTokens,
-			&r.CacheReadTokens, &r.CacheWriteTokens, &hasContent); err != nil {
+		r, err := scanRow(rows)
+		if err != nil {
 			return nil, err
-		}
-		r.Start = time.Unix(0, startNS)
-		r.Duration = time.Duration(durNS)
-		r.PolicyEnforced = enforced != 0
-		r.HasContent = hasContent >= 0
-		r.Redactions = max(int(hasContent), 0)
-		if attrs != "{}" {
-			_ = json.Unmarshal([]byte(attrs), &r.Attrs)
 		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
 }
+
+// scanRow scans "id, selectCols" and then extra columns into extra.
+func scanRow(rows *sql.Rows, extra ...any) (Row, error) {
+	var r Row
+	var startNS, durNS, enforced, hasContent int64
+	var attrs string
+	dest := []any{&r.ID, &r.TenantID, &r.TraceID, &r.SpanID, &r.ParentID, &r.LinkKind,
+		&r.Kind, &r.Method, &startNS, &durNS, &r.Status, &r.Server, &r.Tool, &r.Resource,
+		&r.ClientName, &r.SessionID, &r.ArgsHash, &r.PolicyRule, &r.PolicyAction, &enforced,
+		&r.Error, &attrs, &r.Provider, &r.Model, &r.InputTokens, &r.OutputTokens,
+		&r.CacheReadTokens, &r.CacheWriteTokens, &hasContent}
+	if err := rows.Scan(append(dest, extra...)...); err != nil {
+		return r, err
+	}
+	r.Start = time.Unix(0, startNS)
+	r.Duration = time.Duration(durNS)
+	r.PolicyEnforced = enforced != 0
+	r.HasContent = hasContent >= 0
+	r.Redactions = max(int(hasContent), 0)
+	if attrs != "{}" {
+		_ = json.Unmarshal([]byte(attrs), &r.Attrs)
+	}
+	return r, nil
+}
+
+// CallRow is a recorded call with its captured input (redacted arguments,
+// "" when content capture was off), for a policy simulation.
+type CallRow struct {
+	Row
+	Input string
+}
+
+// CallsSince returns the tool calls, resource reads and LLM calls that
+// started at or after since, oldest first, at most limit of them. more
+// reports that there were more.
+func (s *Store) CallsSince(ctx context.Context, since time.Time, limit int) (calls []CallRow, more bool, err error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, `+selectCols+`,
+		COALESCE((SELECT c.input FROM span_content c WHERE c.span_id = spans.span_id), '')
+		FROM spans WHERE tenant_id = ? AND start_ns >= ?
+		AND kind IN ('mcp.tool_call', 'tool.call', 'mcp.resource', 'llm.chat', 'llm.request')
+		ORDER BY start_ns, id LIMIT ?`, event.DefaultTenant, since.UnixNano(), limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var c CallRow
+		if c.Row, err = scanRow(rows, &c.Input); err != nil {
+			return nil, false, err
+		}
+		calls = append(calls, c)
+	}
+	if len(calls) > limit {
+		calls, more = calls[:limit], true
+	}
+	return calls, more, rows.Err()
+}
+
+// injectionSQL matches spans whose result looked like a prompt injection.
+const injectionSQL = "json_extract(attrs, '$.injection') IS NOT NULL"
 
 // wouldBlockSQL matches spans a dry-run policy would have blocked.
 const wouldBlockSQL = "(policy_action = 'deny' AND policy_enforced = 0 AND status != 'blocked')"

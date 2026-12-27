@@ -9,6 +9,7 @@ package policy
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Action is what a rule does with a matching request.
@@ -82,14 +83,38 @@ type Request struct {
 	// Who is calling; not used by the YAML rules, passed to extensions.
 	Client  string
 	Session string
+
+	// InjectionSeen: a tool result in the same session, at most
+	// InjectionWindow ago, looked like a prompt injection (condition
+	// after_injection). Callers set it only when the policy uses it.
+	InjectionSeen bool
+
+	// For a simulation over recorded calls (internal/simulate):
+	// ArgsUnknown means the arguments were not stored, so a rule that tests
+	// them cannot be decided (Decision.Unknown). Redacted means Args were
+	// redacted before they were stored, so a redaction mark of a credential
+	// kind ("[REDACTED:github-token]") counts as a secret.
+	ArgsUnknown bool
+	Redacted    bool
 }
+
+// InjectionWindow is how long after a suspicious tool result the condition
+// after_injection holds for later calls in the same session.
+const InjectionWindow = 15 * time.Minute
 
 // Hook lets an extension make the final decision after the local policy
 // (see pkg/ext.PolicyEngine). Nil keeps the local decision.
 type Hook func(r Request, local Decision) Decision
 
-// Decide evaluates r and applies the hook, if any.
+// Decide evaluates r and applies the hook, if any. The built-in
+// self-protection (see SetProtection) comes first and the hook cannot
+// override it.
 func Decide(p *Policy, hook Hook, r Request) Decision {
+	if p.Invalid == "" {
+		if d, ok := protect(r); ok {
+			return d
+		}
+	}
 	d := p.Evaluate(r)
 	if hook != nil {
 		d = hook(r, d)
@@ -106,6 +131,10 @@ type Decision struct {
 	// Detail is what the rule's conditions found, e.g. "the arguments
 	// contain a secret: github-token"; also appended to Reason.
 	Detail string
+	// Unknown (simulation only, Request.ArgsUnknown): Rule tests the
+	// arguments, which were not stored, so the outcome cannot be known.
+	// Action is what that rule would do if its conditions held.
+	Unknown bool
 }
 
 // Blocked reports whether the request must not proceed.
@@ -136,7 +165,12 @@ func (p *Policy) Evaluate(r Request) Decision {
 		if !rule.appliesTo(r.Kind) || !rule.Match.matches(r) {
 			continue
 		}
-		holds, note := rule.conditionsHoldNote(r.Args)
+		if r.ArgsUnknown && rule.testsArgs() {
+			d := p.decide(rule.Action, rule.Name)
+			d.Unknown = true
+			return d
+		}
+		holds, note := rule.conditionsHoldNote(r)
 		if !holds {
 			continue
 		}
@@ -271,20 +305,43 @@ func (m Match) matches(r Request) bool {
 		globMatch(m.Model, r.Model)
 }
 
-// conditionsHold reports whether all conditions hold. A condition whose
-// answer cannot be known (an ambiguous path) resolves toward deny: it holds
-// for a deny rule and fails for an allow rule.
+// conditionsHold reports whether all conditions hold for a call with these
+// arguments. A condition whose answer cannot be known (an ambiguous path)
+// resolves toward deny: it holds for a deny rule and fails for an allow rule.
 func (r Rule) conditionsHold(args map[string]any) bool {
-	holds, _ := r.conditionsHoldNote(args)
+	holds, _ := r.conditionsHoldNote(Request{Args: args})
 	return holds
+}
+
+// testsArgs reports whether a condition of the rule reads the arguments.
+func (r Rule) testsArgs() bool {
+	for _, c := range r.When {
+		if !c.sessionOnly() {
+			return true
+		}
+	}
+	return false
+}
+
+// UsesInjection reports whether a rule tests after_injection, so callers
+// look up Request.InjectionSeen only when it matters.
+func (p *Policy) UsesInjection() bool {
+	for _, r := range p.Rules {
+		for _, c := range r.When {
+			if c.sessionOnly() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // conditionsHoldNote is conditionsHold, plus what the conditions found
 // (e.g. the kinds of secrets), for the decision's reason.
-func (r Rule) conditionsHoldNote(args map[string]any) (bool, string) {
+func (r Rule) conditionsHoldNote(req Request) (bool, string) {
 	var notes []string
 	for _, c := range r.When {
-		holds, known, note := c.evalNote(args)
+		holds, known, note := c.evalNote(req)
 		if !known {
 			holds = r.Action == ActionDeny
 		}

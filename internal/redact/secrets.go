@@ -4,6 +4,7 @@
 package redact
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -180,4 +181,35 @@ func sortedKinds(found map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// redactionMark matches a mark written by redaction: "[REDACTED:github-token]".
+var redactionMark = regexp.MustCompile(`\[REDACTED:([a-z\-]+)\]`)
+
+// SecretMarks returns the credential kinds of the redaction marks anywhere
+// in v (decoded JSON), sorted, each once. Stored arguments were redacted, so
+// a simulation over them finds the secrets by their marks.
+func SecretMarks(v any) []string {
+	found := map[string]bool{}
+	var walk func(any)
+	walk = func(v any) {
+		switch t := v.(type) {
+		case string:
+			for _, m := range redactionMark.FindAllStringSubmatch(t, -1) {
+				if secretKinds[m[1]] {
+					found[m[1]] = true
+				}
+			}
+		case map[string]any:
+			for _, e := range t {
+				walk(e)
+			}
+		case []any:
+			for _, e := range t {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return sortedKinds(found)
 }

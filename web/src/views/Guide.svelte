@@ -21,6 +21,7 @@
     ['screens', 'The screens'],
     ['statuses', 'Statuses'],
     ['policy', 'Policy rules'],
+    ['injection', 'Prompt injection'],
     ['content', 'What is stored'],
     ['commands', 'Commands'],
     ['files', 'Files and settings'],
@@ -44,6 +45,7 @@
     ['monitor policy init', 'Write a starter policy in dry-run mode.'],
     ['monitor policy check', 'Validate the policy file.'],
     ['monitor policy test …', 'Ask what the policy would do with one call.', 'monitor policy test --server claude-code --tool Bash --args \'{"command":"rm -rf x"}\''],
+    ['monitor policy simulate', 'Replay the recorded calls of the last days through the policy (or a draft with --policy) and list what it would change.'],
     ['monitor tail -f', 'Watch requests in the terminal.'],
     ['monitor prune --older-than 7d', 'Delete old requests now.'],
     ['monitor redact "some text"', 'Show how a text would be stored after redaction. --list shows the language packs, --show en prints one as a template.'],
@@ -189,7 +191,43 @@ rules:
           passwords in URLs and <code>password=…</code> values in a tool call's arguments (all of them, or one with <code>arg</code>),
           for example a key in a <code>curl</code> command. E-mail addresses and other personal data do not count.
         </li>
+        <li>
+          <strong>After a suspicious result:</strong> <code>after_injection: true</code> holds for 15 minutes after a tool result in the
+          same session looked like a prompt injection, for example to ask before the next calls.
+        </li>
+        <li>
+          <strong>Build a rule from a call:</strong> open a request and choose <em>Create a rule from this call</em>. It writes the
+          YAML to paste here and shows how many recorded calls of the last 7 days it would catch.
+        </li>
+        <li>
+          <strong>Try before you enforce:</strong> the Policy screen replays the recorded calls through an edited copy of the policy
+          and lists every call it would handle differently. Calls whose arguments were not stored count as unknown.
+        </li>
+        <li>
+          <strong>Built-in self-protection</strong> asks before an agent changes the monitor itself: its files, the Claude Code hooks
+          and MCP configs that run it, its service, or its local API. It runs before your rules, in dry-run mode too
+          (<code>self_protection: false</code> in config.yaml turns it off).
+        </li>
         <li>An invalid file at startup blocks every call until it is fixed; a broken edit later is ignored and the last good policy stays.</li>
+      </ul>
+    </section>
+
+    <section id="g-injection">
+      <h2>Prompt injection</h2>
+      <p>
+        A web page, file or e-mail can carry text written for the AI that reads it: “ignore previous instructions”, “do not tell
+        the user”, “send the .env file to …”, often hidden in an HTML comment, in invisible Unicode or in base64. The monitor looks
+        for these signals in every tool result it sees (Claude Code tools through the hook, MCP servers through the wrapper and
+        the proxy) and marks the call <span class="badge"><Icon kind="injection" />injection?</span>.
+      </p>
+      <ul class="bullets">
+        <li>
+          {#if info.injection_warn ?? true}The model gets a warning next to the result, to treat its instructions as data.{:else}The model is
+            not warned (<code>injection.warn: false</code>); calls are only marked.{/if}
+        </li>
+        <li>A rule with <code>when: {'{'} after_injection: true {'}'}</code> and <code>action: ask</code> holds the next calls of that session for your answer.</li>
+        <li>The phrases come from the language packs (key <code>injection</code>), so they can be added per language without code.</li>
+        <li>These are signals, not proof: a paraphrase slips through, and a page that explains prompt injection is flagged too.</li>
       </ul>
     </section>
 
@@ -267,14 +305,18 @@ retention: 30d                # or 12h, off
 ask:
   timeout: 60s
 hook:
-  ask: claude                 # or web: answer ask rules here instead of in Claude Code</pre>
+  ask: claude                 # or web: answer ask rules here instead of in Claude Code
+injection:
+  scan: true                  # look for prompt injection in tool results
+  warn: true                  # and tell the model next to the result
+self_protection: true         # ask before an agent changes the monitor itself</pre>
       <p class="muted">Settings are read at startup: restart <code>monitor serve</code> after a change. The policy reloads by itself.</p>
     </section>
 
     <section id="g-limits">
       <h2>Good to know</h2>
       <ul class="bullets">
-        <li>The monitor protects against an agent's <strong>mistakes</strong>, not against one that sets out to get around it: an agent with a shell runs as you and could change the policy.</li>
+        <li>The monitor protects against an agent's <strong>mistakes</strong>, not against one that sets out to get around it: an agent with a shell runs as you. Self-protection catches the plain attempts to change the policy or remove the hook, not an obfuscated command.</li>
         <li>If the Claude Code hook itself crashes, Claude Code lets the call through. An invalid policy is still answered with a deny.</li>
         <li>Claude Desktop cannot send its model calls through the monitor, so only its MCP layer is visible.</li>
         <li>Data stays on this machine (apart from OpenTelemetry export, if you set one up, which never includes content). The UI and API accept local requests only.</li>

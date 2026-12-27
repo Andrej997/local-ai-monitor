@@ -32,6 +32,7 @@ import (
 	"github.com/Andrej997/local-ai-monitor/internal/config"
 	"github.com/Andrej997/local-ai-monitor/internal/content"
 	"github.com/Andrej997/local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/inject"
 	"github.com/Andrej997/local-ai-monitor/internal/policy"
 	"github.com/Andrej997/local-ai-monitor/internal/redact"
 	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
@@ -69,6 +70,15 @@ type Output struct {
 	} `json:"hookSpecificOutput"`
 }
 
+// PostOutput is printed on stdout for PostToolUse; nil prints nothing.
+// additionalContext is shown to the model next to the tool result.
+type PostOutput struct {
+	HookSpecificOutput struct {
+		HookEventName     string `json:"hookEventName"`
+		AdditionalContext string `json:"additionalContext"`
+	} `json:"hookSpecificOutput"`
+}
+
 func decision(d, reason string) *Output {
 	o := &Output{}
 	o.HookSpecificOutput.HookEventName = "PreToolUse"
@@ -97,8 +107,12 @@ type Handler struct {
 	Capture  *content.Capturer // nil: no content
 	AskIn    string            // config.AskInClaude (default) or config.AskInWeb
 	Approver approval.Approver // used when AskIn is web
-	Now      func() time.Time
-	Logf     func(string, ...any)
+	// InjectionScan looks for prompt injection in tool results;
+	// InjectionWarn also tells the model (PostToolUse additionalContext).
+	InjectionScan bool
+	InjectionWarn bool
+	Now           func() time.Time
+	Logf          func(string, ...any)
 }
 
 func (h *Handler) now() time.Time {
@@ -136,8 +150,16 @@ func (h *Handler) Pre(ctx context.Context, in Input) *Output {
 		h.insert(ctx, sp)
 		return decision("deny", "Blocked by monitor: "+reason)
 	}
-	d := policy.Decide(pol, h.Hook, policy.Request{Kind: policy.KindTool, Server: server, Tool: tool, Args: args,
-		Client: Client, Session: in.SessionID})
+	req := policy.Request{Kind: policy.KindTool, Server: server, Tool: tool, Args: args,
+		Client: Client, Session: in.SessionID}
+	if pol.UsesInjection() && h.Store != nil {
+		seen, err := h.Store.InjectionSince(ctx, in.SessionID, h.now().Add(-policy.InjectionWindow))
+		if err != nil {
+			h.logf("look up earlier results: %v", err)
+		}
+		req.InjectionSeen = seen
+	}
+	d := policy.Decide(pol, h.Hook, req)
 	sp.PolicyRule, sp.PolicyAction, sp.PolicyEnforced = d.Rule, string(d.Action), d.Enforced
 
 	switch {
@@ -192,10 +214,24 @@ func describe(server, tool string, isMCP bool) string {
 	return tool
 }
 
-// Post handles PostToolUse (failed=false) and PostToolUseFailure.
-func (h *Handler) Post(ctx context.Context, in Input, failed bool) {
+// Post handles PostToolUse (failed=false) and PostToolUseFailure. It
+// returns the warning for the model when the result looks like a prompt
+// injection and InjectionWarn is on.
+func (h *Handler) Post(ctx context.Context, in Input, failed bool) *PostOutput {
+	var attrs map[string]string
+	var out *PostOutput
+	if h.InjectionScan && !failed && len(in.ToolResponse) > 0 {
+		if res := inject.JSON(in.ToolResponse); res.Found() {
+			attrs = inject.Attrs(res, h.Capture.Enabled())
+			if h.InjectionWarn {
+				out = &PostOutput{}
+				out.HookSpecificOutput.HookEventName = "PostToolUse"
+				out.HookSpecificOutput.AdditionalContext = inject.Warning(res)
+			}
+		}
+	}
 	if h.Store == nil || in.ToolUseID == "" {
-		return
+		return out
 	}
 	dur := time.Duration(-1)
 	if in.DurationMS != nil && *in.DurationMS >= 0 {
@@ -212,12 +248,13 @@ func (h *Handler) Post(ctx context.Context, in Input, failed bool) {
 	} else if len(in.ToolResponse) > 0 {
 		output = h.Capture.JSON(in.ToolResponse)
 	}
-	ok, err := h.Store.CompleteToolCall(ctx, SpanID(in.ToolUseID), h.now(), dur, status, errMsg, output)
+	ok, err := h.Store.CompleteToolCall(ctx, SpanID(in.ToolUseID), h.now(), dur, status, errMsg, output, attrs)
 	if err != nil {
 		h.logf("record result: %v", err)
 	} else if !ok {
 		h.logf("no recorded start for %s (hook installed mid-session?)", in.ToolUseID)
 	}
+	return out
 }
 
 func (h *Handler) span(in Input, server, tool string, isMCP bool, args map[string]any) *event.Span {

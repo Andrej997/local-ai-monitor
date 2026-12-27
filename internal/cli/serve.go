@@ -106,6 +106,7 @@ func runServe(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	configureProtection(settings, *policyPath)
 	watcher := policy.NewWatcher(*policyPath, logf)
 	go watcher.Run(ctx, time.Second)
 	registry := upstream.NewRegistry(*servers, logf)
@@ -158,6 +159,9 @@ func runServe(args []string) int {
 		Capture:  toolCapture,
 		Approver: approver,
 		Hook:     hook,
+
+		InjectionScan: settings.InjectionScan,
+		InjectionWarn: settings.InjectionWarn,
 	})
 
 	apiSrv := &api.Server{
@@ -171,7 +175,9 @@ func runServe(args []string) int {
 			MaxContentBytes: settings.MaxContentBytes, RedactCategories: settings.SensitiveCategories,
 			RedactLanguages: redact.ActiveLanguages(),
 			Retention:       config.FormatRetention(settings.Retention), OTLPEndpoint: otlpURL,
-			AskTimeoutS: int(settings.AskTimeout.Seconds()),
+			AskTimeoutS:   int(settings.AskTimeout.Seconds()),
+			InjectionScan: settings.InjectionScan, InjectionWarn: settings.InjectionWarn,
+			SelfProtection: settings.SelfProtection,
 		},
 		Remotes: registry.Names,
 		Token:   newToken(),

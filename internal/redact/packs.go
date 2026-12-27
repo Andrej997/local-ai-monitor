@@ -98,6 +98,13 @@ type rawPack struct {
 		Pattern  string   `yaml:"pattern"`
 	} `yaml:"phrases"`
 	Keys []string `yaml:"keys"`
+	// Injection phrases read like instructions to an AI model; they are
+	// searched for in tool results (prompt injection), never redacted.
+	Injection []struct {
+		Kind     string   `yaml:"kind"`
+		Triggers []string `yaml:"triggers"`
+		Pattern  string   `yaml:"pattern"`
+	} `yaml:"injection"`
 
 	source string
 }
@@ -113,10 +120,11 @@ type phrase struct {
 }
 
 type pack struct {
-	language string
-	fold     map[rune]string
-	lexicons []lexicon
-	phrases  []phrase
+	language  string
+	fold      map[rune]string
+	lexicons  []lexicon
+	phrases   []phrase
+	injection []phrase
 }
 
 type packSet struct {
@@ -316,13 +324,71 @@ func compile(r *rawPack, caseWords map[string]string) (*pack, []string, error) {
 		}
 		p.phrases = append(p.phrases, phrase{triggers: trig, pattern: pattern{kind: ph.Kind, re: re, group: group}})
 	}
+	for i, ph := range r.Injection {
+		if !kindName.MatchString(ph.Kind) {
+			return nil, nil, fmt.Errorf("injection %d: kind %q: use lowercase letters and dashes", i+1, ph.Kind)
+		}
+		if len(ph.Triggers) == 0 {
+			return nil, nil, fmt.Errorf("injection %d: give at least one trigger (a lowercase word the text must contain)", i+1)
+		}
+		re, err := regexp.Compile(expand(ph.Pattern))
+		if err != nil {
+			return nil, nil, fmt.Errorf("injection %d: %w", i+1, err)
+		}
+		trig := make([]string, len(ph.Triggers))
+		for j, t := range ph.Triggers {
+			trig[j] = strings.ToLower(t)
+		}
+		p.injection = append(p.injection, phrase{triggers: trig, pattern: pattern{kind: ph.Kind, re: re}})
+	}
 	for _, k := range r.Keys {
 		if _, err := regexp.Compile(k); err != nil {
 			return nil, nil, fmt.Errorf("key %q: %w", k, err)
 		}
 	}
-	if len(p.lexicons) == 0 && len(p.phrases) == 0 && len(r.Keys) == 0 && len(r.Categories) == 0 {
-		return nil, nil, errors.New("the pack has no categories, phrases or keys")
+	if len(p.lexicons) == 0 && len(p.phrases) == 0 && len(r.Keys) == 0 && len(r.Categories) == 0 && len(p.injection) == 0 {
+		return nil, nil, errors.New("the pack has no categories, phrases, keys or injection phrases")
 	}
 	return p, r.Keys, nil
+}
+
+// InjectionHit is text that a language pack's injection phrases matched.
+type InjectionHit struct {
+	Kind  string // e.g. "override"
+	Match string // the matched text
+	Start int    // byte offset in the searched text
+}
+
+// Injection searches text with the injection phrases of the packs in use.
+// It returns at most one hit per kind and pack, in pack order.
+func Injection(text string) []InjectionHit {
+	set := active.Load()
+	if set == nil || text == "" {
+		return nil
+	}
+	lower := ""
+	var out []InjectionHit
+	for _, p := range set.packs {
+		for _, ph := range p.injection {
+			if lower == "" {
+				lower = strings.ToLower(text)
+			}
+			if !containsAny(lower, ph.triggers) {
+				continue
+			}
+			if loc := ph.re.FindStringIndex(text); loc != nil {
+				out = append(out, InjectionHit{Kind: ph.kind, Match: text[loc[0]:loc[1]], Start: loc[0]})
+			}
+		}
+	}
+	return out
+}
+
+func containsAny(s string, subs []string) bool {
+	for _, t := range subs {
+		if strings.Contains(s, t) {
+			return true
+		}
+	}
+	return false
 }

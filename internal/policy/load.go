@@ -111,6 +111,42 @@ func Parse(data []byte) (*Policy, error) {
 	return p, nil
 }
 
+// ParseRule parses one rule, written as an item of the rules list (with or
+// without the leading "- "). The simulation uses it to try a new rule.
+func ParseRule(data []byte) (Rule, error) {
+	var rr rawRule
+	var list []rawRule
+	trimmed := bytes.TrimSpace(data)
+	if bytes.HasPrefix(trimmed, []byte("-")) {
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		dec.KnownFields(true)
+		if err := dec.Decode(&list); err != nil {
+			return Rule{}, err
+		}
+		if len(list) != 1 {
+			return Rule{}, fmt.Errorf("expected one rule, got %d", len(list))
+		}
+		rr = list[0]
+	} else {
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		dec.KnownFields(true)
+		if err := dec.Decode(&rr); err != nil {
+			if errors.Is(err, io.EOF) {
+				return Rule{}, errors.New("the rule is empty")
+			}
+			return Rule{}, err
+		}
+	}
+	r, err := parseRule(rr)
+	if err != nil {
+		return r, err
+	}
+	if r.Name == "" {
+		r.Name = "new-rule"
+	}
+	return r, nil
+}
+
 func parseAction(s string, def Action) (Action, error) {
 	switch s {
 	case "":
@@ -151,7 +187,11 @@ func parseRule(rr rawRule) (Rule, error) {
 	if err != nil {
 		return r, fmt.Errorf("when: %w", err)
 	}
-	if len(conds) > 0 && m.Tool == "" && m.Server == "" {
+	argConds := false
+	for _, c := range conds {
+		argConds = argConds || !c.sessionOnly()
+	}
+	if argConds && m.Tool == "" && m.Server == "" {
 		return r, errors.New("when: conditions test tool arguments, so the rule needs a tool or server match")
 	}
 	r.When = conds
@@ -201,12 +241,15 @@ func parseCondition(kv map[string]string) (Condition, error) {
 		return c, errors.New("condition needs exactly one operator besides `arg`")
 	}
 	c.Op, c.Value = ops[0], kv[ops[0]]
-	if strings.TrimPrefix(c.Op, "not_") == "contains_secret" {
+	if base := strings.TrimPrefix(c.Op, "not_"); flagOps[base] {
 		if c.Value != "true" {
-			return c, fmt.Errorf("%s: the only value is true (use not_contains_secret for the opposite)", c.Op)
+			return c, fmt.Errorf("%s: the only value is true (use not_%s for the opposite)", c.Op, base)
+		}
+		if base == "after_injection" && c.Arg != "" {
+			return c, fmt.Errorf("%s tests the session, not an argument: leave out `arg`", c.Op)
 		}
 	} else if c.Arg == "" {
-		return c, errors.New("condition needs `arg` (only contains_secret may leave it out, to test every argument)")
+		return c, errors.New("condition needs `arg` (only contains_secret and after_injection may leave it out)")
 	}
 
 	switch strings.TrimPrefix(c.Op, "not_") {

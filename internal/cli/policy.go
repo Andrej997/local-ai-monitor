@@ -4,20 +4,26 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/Andrej997/local-ai-monitor/internal/config"
+	"github.com/Andrej997/local-ai-monitor/internal/event"
 	"github.com/Andrej997/local-ai-monitor/internal/policy"
+	"github.com/Andrej997/local-ai-monitor/internal/simulate"
+	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
 )
 
 const examplePolicy = `# local-ai-monitor policy. Changes apply within a second; no restart needed.
 #
 # Start in dry-run: nothing is blocked, but "monitor tail --blocked" shows
-# what WOULD be blocked. Switch to "enforce" once the rules look right.
+# what WOULD be blocked. "monitor policy simulate" replays the recorded calls
+# through this file. Switch to "enforce" once the rules look right.
 version: 1
 mode: dry-run        # enforce | dry-run
 default: allow       # what happens when no rule matches: allow | deny | ask
@@ -31,6 +37,8 @@ default: allow       # what happens when no rule matches: allow | deny | ask
 #        contains_secret: true finds credentials (API keys, tokens, private
 #        keys, passwords in URLs, "password=..."); without arg it checks
 #        every argument.
+#        after_injection: true holds for 15 minutes after a tool result in the
+#        same session looked like a prompt injection.
 # LLM calls (through the LLM proxy, see "monitor env") match on provider
 # and model instead, e.g.  match: { provider: openai, model: "gpt-4*" }
 # Note: "default" applies to LLM calls too.
@@ -60,6 +68,12 @@ rules:
     when: { arg: path, not_path_under: "~/projects" }
     action: deny
 
+  # A web page or file told the model what to do: ask before what comes next.
+  # - name: confirm-after-injection
+  #   match: { tool: "*" }
+  #   when: { after_injection: true }
+  #   action: ask
+
   # - name: confirm-moves
   #   match: { tool: "move_file" }
   #   action: ask
@@ -67,7 +81,7 @@ rules:
 
 func runPolicy(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: monitor policy init | check | test")
+		fmt.Fprintln(os.Stderr, "usage: monitor policy init | check | test | simulate")
 		return 2
 	}
 	switch args[0] {
@@ -77,8 +91,10 @@ func runPolicy(args []string) int {
 		return policyCheck(args[1:])
 	case "test":
 		return policyTest(args[1:])
+	case "simulate":
+		return policySimulate(args[1:])
 	}
-	fmt.Fprintf(os.Stderr, "unknown policy command %q (init, check, test)\n", args[0])
+	fmt.Fprintf(os.Stderr, "unknown policy command %q (init, check, test, simulate)\n", args[0])
 	return 2
 }
 
@@ -153,6 +169,12 @@ func policyTest(args []string) int {
 		fmt.Fprintln(os.Stderr, "INVALID:", err)
 		return 1
 	}
+	settings, err := config.LoadSettings()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	configureProtection(settings, *path)
 	req := policy.Request{Server: *server, Tool: *tool, Resource: *resource, Provider: *provider, Model: *model}
 	if *provider != "" {
 		req.Kind = policy.KindLLM
@@ -165,7 +187,7 @@ func policyTest(args []string) int {
 	} else {
 		req.Kind = policy.KindResource
 	}
-	d := p.Evaluate(req)
+	d := policy.Decide(p, nil, req)
 	rule := d.Rule
 	if rule == "" {
 		rule = "(default)"
@@ -189,4 +211,136 @@ func policyTest(args []string) int {
 		fmt.Println("  (this tool is also hidden from tools/list)")
 	}
 	return 0
+}
+
+func policySimulate(args []string) int {
+	fs := flag.NewFlagSet("policy simulate", flag.ContinueOnError)
+	path := fs.String("policy", config.PolicyPath(), "policy file to try (e.g. a draft copy of the real one)")
+	days := fs.Int("days", 7, "replay the calls of the last N days")
+	asJSON := fs.Bool("json", false, "print the report as JSON")
+	examples := fs.Int("examples", 20, "most changed calls to list")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: monitor policy simulate [--policy FILE] [--days 7] [--json]")
+		fmt.Fprintln(os.Stderr, "Replays the recorded calls through the policy and shows what it would change.")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	p, err := policy.Load(*path)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "INVALID:", err)
+		return 1
+	}
+	settings, err := config.LoadSettings()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	configureProtection(settings, *path)
+	st, err := sqlite.Open(config.DBPath())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cannot open the event store:", err)
+		return 1
+	}
+	defer st.Close()
+	rep, err := simulate.Run(context.Background(), st, p, simulate.Options{
+		Since: time.Now().Add(-time.Duration(*days) * 24 * time.Hour), Examples: *examples,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if *asJSON {
+		type ex struct {
+			Time   time.Time        `json:"time"`
+			Server string           `json:"server"`
+			Target string           `json:"target"`
+			SpanID string           `json:"span_id"`
+			Was    simulate.Outcome `json:"was"`
+			Now    simulate.Outcome `json:"now"`
+			Change string           `json:"change"`
+		}
+		out := struct {
+			*simulate.Report
+			Examples []ex `json:"examples"`
+		}{Report: rep, Examples: []ex{}}
+		for _, e := range rep.Examples {
+			out.Examples = append(out.Examples, ex{e.Call.Start, e.Call.Server, target(e.Call.Span), e.Call.SpanID, e.Was, e.Now, e.Change})
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(out)
+		return 0
+	}
+	src := *path
+	if p.Source == "" {
+		src += " (missing: everything allowed)"
+	}
+	fmt.Printf("Policy %s, mode %s\n", tildify(src), p.Mode)
+	fmt.Printf("Replayed %d calls of the last %d days", rep.Calls, *days)
+	if rep.More {
+		fmt.Printf(" (the oldest ones only: there are more)")
+	}
+	fmt.Println()
+	if rep.Calls == 0 {
+		fmt.Println("Nothing recorded in that period.")
+		return 0
+	}
+	fmt.Printf("  allow %d · deny %d · ask %d", rep.Allow, rep.Deny, rep.Ask)
+	if rep.Unknown > 0 {
+		fmt.Printf(" · unknown %d", rep.Unknown)
+	}
+	fmt.Println()
+	fmt.Printf("Compared with what happened: %d newly denied, %d newly asked, %d no longer denied, %d no longer asked\n",
+		rep.NewlyDenied, rep.NewlyAsked, rep.NoLongerDenied, rep.NoLongerAsked)
+	if rep.Unknown > 0 {
+		fmt.Printf("%d calls depend on arguments that were not stored (capture.tools is off, or the content was cut).\n", rep.Unknown)
+	}
+	fmt.Println("\nRules:")
+	for _, r := range rep.Rules {
+		extra := ""
+		if r.Unknown > 0 {
+			extra = fmt.Sprintf(" (+%d unknown)", r.Unknown)
+		}
+		if r.Builtin {
+			extra += " [built in]"
+		}
+		fmt.Printf("  %-32s %-5s %6d%s\n", r.Name, r.Action, r.Hits, extra)
+	}
+	fmt.Printf("  %-32s %-5s %6d\n", "(default)", p.Default, rep.DefaultHits)
+	if len(rep.Examples) > 0 {
+		fmt.Println("\nChanged calls, newest first:")
+		for _, e := range rep.Examples {
+			rule := e.Now.Rule
+			if rule == "" {
+				rule = "default"
+			}
+			fmt.Printf("  %s  %-16s %-14s %-24s %s → %s (%s)\n", e.Call.Start.Format("01-02 15:04"), e.Change,
+				short(e.Call.Server, 14), short(target(e.Call.Span), 24), e.Was.Action, e.Now.Action, rule)
+		}
+	}
+	if p.Mode == policy.ModeDryRun {
+		fmt.Println("\nThe policy is in dry-run mode: in effect, denies would only be recorded.")
+	}
+	return 0
+}
+
+func target(s event.Span) string {
+	switch {
+	case s.Tool != "":
+		return s.Tool
+	case s.Resource != "":
+		return s.Resource
+	}
+	return s.Model
+}
+
+// short cuts s to n runes with an ellipsis.
+func short(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
 }

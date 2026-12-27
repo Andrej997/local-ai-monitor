@@ -112,7 +112,7 @@ func TestRedactionCountAfterHookOutput(t *testing.T) {
 		Start: start, Status: "ok", Content: &event.Content{Input: "echo [REDACTED:jmbg]"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := st.CompleteToolCall(ctx, "h", start.Add(time.Second), -1, "ok", "", "[REDACTED:jmbg] [REDACTED:religion]"); !ok || err != nil {
+	if ok, err := st.CompleteToolCall(ctx, "h", start.Add(time.Second), -1, "ok", "", "[REDACTED:jmbg] [REDACTED:religion]", nil); !ok || err != nil {
 		t.Fatalf("complete: %v %v", ok, err)
 	}
 	rows, _ := st.Query(ctx, Filter{Limit: 1})

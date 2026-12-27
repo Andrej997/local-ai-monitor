@@ -41,6 +41,9 @@ type HTTPConfig struct {
 	Capture   *content.Capturer // nil: content is not stored
 	Approver  approval.Approver // nil: calls under an "ask" rule are denied
 	Hook      policy.Hook       // extension decision; nil: local policy only
+
+	InjectionScan bool // see Config
+	InjectionWarn bool
 }
 
 // HTTPProxy is a reverse proxy for the MCP Streamable HTTP transport. It
@@ -279,7 +282,8 @@ func (h *HTTPProxy) session(name, sid string) *Session {
 		}
 	}
 	s := NewSession(Config{ServerName: name, Policy: h.cfg.Policy, Sink: h.cfg.Sink, Logf: h.cfg.Logf,
-		Capture: h.cfg.Capture, Approver: h.cfg.Approver, Hook: h.cfg.Hook})
+		Capture: h.cfg.Capture, Approver: h.cfg.Approver, Hook: h.cfg.Hook,
+		InjectionScan: h.cfg.InjectionScan, InjectionWarn: h.cfg.InjectionWarn})
 	if sid != "" {
 		h.sessions[sessionKey(name, sid)] = &httpSession{s: s, last: time.Now()}
 	}

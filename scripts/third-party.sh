@@ -48,5 +48,14 @@ modules() {
 		echo '```'
 		echo
 	done
+	for font in instrument-sans:"Instrument Sans" jetbrains-mono:"JetBrains Mono"; do
+		file=${font%%:*}
+		echo "## ${font#*:} (font, SIL OFL 1.1, bundled into the web UI)"
+		echo
+		echo '```'
+		cat "web/src/fonts/$file-LICENSE.txt"
+		echo '```'
+		echo
+	done
 } > "$out"
 echo "wrote $out"

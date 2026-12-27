@@ -72,7 +72,7 @@ func runHookEvent(ev string) (code int) {
 	settings, err := config.LoadSettings()
 	if err != nil {
 		logf("%v; using defaults", err)
-		settings = config.Settings{AskTimeout: config.DefaultAskTimeout, HookAsk: config.AskInClaude, SensitiveCategories: true}
+		settings = config.DefaultSettings()
 	}
 	configureRedactionLenient(settings)
 	ctx, cancel := context.WithTimeout(context.Background(), settings.AskTimeout+10*time.Second)
@@ -95,25 +95,34 @@ func runHookEvent(ev string) (code int) {
 		Capture: content.New(settings.CaptureTools, settings.MaxContentBytes),
 		AskIn:   settings.HookAsk,
 		Logf:    logf,
+
+		InjectionScan: settings.InjectionScan,
+		InjectionWarn: settings.InjectionWarn,
 	}
+	configureProtection(settings, config.PolicyPath())
 	if st != nil {
 		h.Approver = &approval.Store{St: st, Wait: settings.AskTimeout, Logf: logf}
 	}
 
+	var out any
 	switch ev {
 	case "pre":
-		out := h.Pre(ctx, in)
-		if out != nil {
-			var buf bytes.Buffer
-			enc := json.NewEncoder(&buf)
-			enc.SetEscapeHTML(false)
-			_ = enc.Encode(out)
-			os.Stdout.Write(buf.Bytes())
+		if o := h.Pre(ctx, in); o != nil {
+			out = o
 		}
 	case "post":
-		h.Post(ctx, in, false)
+		if o := h.Post(ctx, in, false); o != nil {
+			out = o
+		}
 	case "failure":
 		h.Post(ctx, in, true)
+	}
+	if out != nil {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(out)
+		os.Stdout.Write(buf.Bytes())
 	}
 	return 0
 }

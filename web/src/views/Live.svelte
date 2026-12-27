@@ -16,6 +16,7 @@
     { key: 'would_block', label: 'Would block', icon: 'would', filter: 'would-block' },
     { key: 'errors', label: 'Errors', icon: 'error', filter: 'error' },
     { key: 'redacted', label: 'Values redacted', icon: 'redacted', filter: 'redacted' },
+    { key: 'injection', label: 'Possible injection', icon: 'injection', filter: 'injection' },
   ];
   const statusFilters = [
     { id: '', label: 'All' },
@@ -23,6 +24,7 @@
     { id: 'would-block', label: 'Would block' },
     { id: 'error', label: 'Errors' },
     { id: 'redacted', label: 'Redacted' },
+    { id: 'injection', label: 'Injection' },
   ];
   function pickTile(t) {
     status = status === t.filter ? '' : t.filter;
@@ -207,6 +209,9 @@
               {targetOf(r)}
               {#if r.usage && r.usage.input + r.usage.cache_read + r.usage.cache_write + r.usage.output > 0}
                 <span class="muted tokens">{fmtTokens(r.usage.input + r.usage.cache_read + r.usage.cache_write)} → {fmtTokens(r.usage.output)}</span>
+              {/if}
+              {#if r.attrs?.injection}
+                <span class="inj-flag" title={`The result may contain a prompt injection (${r.attrs.injection}). Open the request for details.`}><Icon kind="injection" />injection?</span>
               {/if}
               {#if r.redactions}
                 <span class="red-count" title={`${r.redactions} ${r.redactions === 1 ? 'value was' : 'values were'} redacted before storage. Open the request to see where.`}><Icon kind="redacted" />{r.redactions} redacted</span>

@@ -20,6 +20,7 @@ import (
 	"github.com/Andrej997/local-ai-monitor/internal/approval"
 	"github.com/Andrej997/local-ai-monitor/internal/content"
 	"github.com/Andrej997/local-ai-monitor/internal/event"
+	"github.com/Andrej997/local-ai-monitor/internal/inject"
 	"github.com/Andrej997/local-ai-monitor/internal/policy"
 )
 
@@ -36,6 +37,11 @@ type Config struct {
 	Approver approval.Approver
 	// Hook is an extension's final say on each decision; nil: local policy only.
 	Hook policy.Hook
+	// InjectionScan looks for prompt injection in tool results and resource
+	// contents; InjectionWarn also adds a warning for the model to the
+	// result of a tools/call.
+	InjectionScan bool
+	InjectionWarn bool
 	// OnClientClosed (stdio only) runs after the client closes its side and
 	// the server's stdin has been closed. Used to give the server time to exit.
 	OnClientClosed func()
@@ -56,6 +62,7 @@ type Session struct {
 	pending    map[string]*pending
 	awaiting   map[string]context.CancelFunc // requests waiting for approval, by id
 	clientName string
+	injection  time.Time // when a result last looked like a prompt injection
 }
 
 type pending struct {
@@ -366,10 +373,16 @@ func (s *Session) inspect(m *message) (*pending, verdict) {
 		pend.traceID, pend.parentID, _ = event.ParseTraceParent(params.Meta.TraceParent)
 		pend.tool = params.Name
 		pend.argsHash = event.HashArgs(params.Arguments)
-		pend.decision = policy.Decide(pol, s.cfg.Hook, policy.Request{
+		req := policy.Request{
 			Kind: policy.KindTool, Server: s.cfg.ServerName, Tool: params.Name, Args: params.Arguments,
 			Client: s.client(), Session: s.cfg.SessionID,
-		})
+		}
+		if pol.UsesInjection() {
+			s.mu.Lock()
+			req.InjectionSeen = !s.injection.IsZero() && time.Since(s.injection) <= policy.InjectionWindow
+			s.mu.Unlock()
+		}
+		pend.decision = policy.Decide(pol, s.cfg.Hook, req)
 		// Redaction rewrites the map, so it runs after the policy has seen it.
 		pend.input = s.cfg.Capture.Value(params.Arguments)
 		if pend.decision.Blocked() {
@@ -510,6 +523,22 @@ func (s *Session) processServerMsg(raw []byte) []byte {
 		}
 	}
 
+	if s.cfg.InjectionScan && m.Result != nil && (pend.method == "tools/call" || pend.method == "resources/read") {
+		if res := inject.JSON(m.Result); res.Found() {
+			for k, v := range inject.Attrs(res, s.cfg.Capture.Enabled()) {
+				attrs[k] = v
+			}
+			s.mu.Lock()
+			s.injection = time.Now()
+			s.mu.Unlock()
+			if s.cfg.InjectionWarn && pend.method == "tools/call" {
+				if warned, ok := appendWarning(raw, inject.Warning(res)); ok {
+					out = warned
+				}
+			}
+		}
+	}
+
 	switch pend.method {
 	case "tools/call":
 		var r struct {
@@ -545,6 +574,22 @@ func (s *Session) processServerMsg(raw []byte) []byte {
 	policyHit := pend.decision.Action == policy.ActionDeny || pend.decision.Action == policy.ActionAsk
 	s.emitWith(pend, status, errMsg, attrs, output, policyHit)
 	return out
+}
+
+// appendWarning adds a text item to the content of a tools/call result, so
+// the model reads the warning next to the result. Results without a
+// content list are left alone.
+func appendWarning(raw []byte, text string) ([]byte, bool) {
+	var top, res map[string]json.RawMessage
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &top) != nil || json.Unmarshal(top["result"], &res) != nil ||
+		json.Unmarshal(res["content"], &items) != nil || items == nil {
+		return nil, false
+	}
+	items = append(items, mustMarshal(map[string]string{"type": "text", "text": text}))
+	res["content"] = mustMarshal(items)
+	top["result"] = mustMarshal(res)
+	return mustMarshal(top), true
 }
 
 // filterTools removes tools the policy hides. It returns the rewritten

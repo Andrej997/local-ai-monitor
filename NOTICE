@@ -15,5 +15,6 @@ written permission.
 THIRD-PARTY SOFTWARE
 --------------------
 local-ai-monitor includes third-party Go modules and, in the embedded web UI,
-JavaScript packages, each under its own license (MIT, BSD-3-Clause, Apache-2.0).
-Their license texts are listed in THIRD_PARTY_LICENSES.md.
+JavaScript packages, each under its own license (MIT, BSD-3-Clause, Apache-2.0),
+and the fonts Instrument Sans and JetBrains Mono under the SIL Open Font
+License 1.1. Their license texts are listed in THIRD_PARTY_LICENSES.md.

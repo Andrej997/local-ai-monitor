@@ -1,8 +1,17 @@
 /* Copyright (c) 2026 Andrej Kaločanj Mohači
    SPDX-License-Identifier: AGPL-3.0-only */
 
+/* Fonts from the landing page, bundled so the UI makes no outside request.
+   SIL OFL 1.1; licenses in fonts/ and THIRD_PARTY_LICENSES.md. */
+@font-face { font-family: 'Instrument Sans'; src: url(./fonts/instrument-sans-latin.woff2) format('woff2'); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: 'Instrument Sans'; src: url(./fonts/instrument-sans-latin-ext.woff2) format('woff2'); font-weight: 400 700; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0; }
+@font-face { font-family: 'JetBrains Mono'; src: url(./fonts/jetbrains-mono-latin.woff2) format('woff2'); font-weight: 100 800; font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; src: url(./fonts/jetbrains-mono-latin-ext.woff2) format('woff2'); font-weight: 100 800; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0; }
+
 /* Visual language: white canvas, near-black ink, soft gray fills instead of
-   borders, pill-shaped controls, generous radii and whitespace.
+   borders, pill-shaped controls, generous radii and whitespace. The colors
+   are the brand's (docs/brand), the same as the project's landing page:
+   ink, white, LLM blue, tool green.
    Status colors (good / warning / serious / critical) are fixed and always
    paired with an icon and a label. Dark mode is its own palette. */
 :root {
@@ -10,12 +19,12 @@
      unless the header switch sets data-theme on <html>. */
   color-scheme: light dark;
   --page: light-dark(#ffffff, #141414);
-  --surface: light-dark(#ffffff, #1c1c1c);
+  --surface: light-dark(#ffffff, #222222);
   --fill: light-dark(rgba(64, 64, 64, 0.06), rgba(255, 255, 255, 0.07));     /* tiles, inputs */
   --fill-2: light-dark(rgba(64, 64, 64, 0.1), rgba(255, 255, 255, 0.12));    /* hover on fills */
   --ink: light-dark(#141414, #f2f2f2);
-  --ink-2: light-dark(#707070, #a3a3a3);
-  --hairline: light-dark(#ededed, #2a2a2a);
+  --ink-2: light-dark(#5e5e5e, #ababab);
+  --hairline: light-dark(#dedede, #383838);
   --axis: light-dark(#c2c2c2, #474747);
   --border: light-dark(rgba(64, 64, 64, 0.1), rgba(255, 255, 255, 0.1));
   --hover: light-dark(rgba(64, 64, 64, 0.04), rgba(255, 255, 255, 0.04));
@@ -23,24 +32,28 @@
   --code-bg: light-dark(rgba(64, 64, 64, 0.06), rgba(255, 255, 255, 0.07));
   --inverse: light-dark(#141414, #f2f2f2);
   --on-inverse: light-dark(#ffffff, #141414);
+  --black: #141414;                               /* text on the blue and green */
+  --tile: light-dark(#141414, #2a2a2a);           /* dark blocks: commands, rule YAML */
+  --on-tile: #f2f2f2;
+  --blue: #338ced;                                /* hover on primary actions */
 
   /* Status palette: fixed, always with an icon and a label. */
-  --good: #0aac23;
+  --good: light-dark(#00b894, #00a888);
   --warning: #fbb315;
   --serious: #f18a59;
-  --critical: #dc3c3d;
-  --critical-wash: light-dark(rgba(220, 60, 61, 0.08), rgba(220, 60, 61, 0.16));
+  --critical: light-dark(#e5484d, #ff7a70);
+  --critical-wash: color-mix(in srgb, var(--critical) 12%, transparent);
   --warning-wash: light-dark(rgba(251, 179, 21, 0.14), rgba(251, 179, 21, 0.13));
 
   /* Span kinds: categorical slots 1 (blue) and 3 (aqua), validated as a pair.
      Every bar also has a text tag (LLM / MCP), so hue is never the only cue. */
-  --series-llm: light-dark(#257de0, #338ced);
+  --series-llm: #338ced;
   --series-mcp: light-dark(#00b894, #00a888);
 
   --radius: 20px;
   --radius-sm: 12px;
-  --font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
-  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --font: 'Instrument Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 }
 :root[data-theme='light'] { color-scheme: light; }
 :root[data-theme='dark'] { color-scheme: dark; }
@@ -53,7 +66,6 @@ html, body {
   color: var(--ink);
   font: 14px/1.5 var(--font);
   -webkit-font-smoothing: antialiased;
-  font-feature-settings: 'cv11', 'ss01';
 }
 
 a { color: inherit; }
@@ -132,12 +144,12 @@ select { padding-right: 32px; appearance: none; cursor: pointer;
 button { cursor: pointer; font-weight: 500; transition: background 0.15s; }
 button:hover, select:hover { background-color: var(--fill-2); }
 button.primary { background: var(--inverse); color: var(--on-inverse); }
-button.primary:hover { opacity: 0.88; background: var(--inverse); }
+button.primary:hover { background: var(--blue); color: var(--black); }
 input[type='search'] { width: 300px; padding-left: 40px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Ccircle cx='7' cy='7' r='5' stroke='%23888' stroke-width='1.6' fill='none'/%3E%3Cpath d='M11 11l3.5 3.5' stroke='%23888' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: 14px center; }
 input::placeholder { color: var(--ink-2); }
-:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 
 .segmented { display: inline-flex; gap: 2px; padding: 3px; background: var(--fill); border-radius: 999px; }
 .segmented button { height: 32px; padding: 0 14px; background: transparent; color: var(--ink-2); }
@@ -160,7 +172,7 @@ input::placeholder { color: var(--ink-2); }
 .empty strong { display: block; color: var(--ink); margin-bottom: 8px; font-size: 17px; letter-spacing: -0.01em; }
 
 /* ---------- stat tiles ---------- */
-.tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 28px; }
+.tiles { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 28px; }
 .tile {
   display: flex; flex-direction: column; align-items: flex-start; text-align: left;
   height: auto; width: 100%; background: var(--fill); border-radius: var(--radius); padding: 18px 20px 20px;
@@ -411,7 +423,7 @@ table.grid { width: 100%; border-collapse: collapse; }
 .ap-actions { display: flex; gap: 8px; flex: none; align-items: center; }
 .ap-actions button { height: 32px; padding: 0 14px; }
 .ap-actions .allow { background: var(--ink); color: var(--surface); border-color: var(--ink); }
-.ap-actions .allow:hover { opacity: 0.88; background: var(--ink); }
+.ap-actions .allow:hover { background: var(--blue); color: var(--black); border-color: var(--blue); }
 .ap-actions button:disabled { opacity: 0.5; cursor: default; }
 .ap-error { display: flex; gap: 6px; align-items: center; color: var(--ink-2); font-size: 13px; margin: 0; }
 @media (max-width: 700px) {
@@ -440,7 +452,7 @@ table.grid { width: 100%; border-collapse: collapse; }
 .guide-body p { margin: 0 0 12px; font-size: 15px; line-height: 1.65; }
 .guide-body p.muted { font-size: 14px; }
 .guide-body pre {
-  margin: 8px 0 12px; padding: 14px 16px; border-radius: var(--radius-sm); background: var(--fill);
+  margin: 8px 0 12px; padding: 14px 16px; border-radius: var(--radius-sm); background: var(--tile); color: var(--on-tile);
   font: 12.5px/1.6 var(--mono); overflow: auto; white-space: pre;
 }
 .layers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 18px; }
@@ -454,7 +466,7 @@ table.grid { width: 100%; border-collapse: collapse; }
   background: var(--inverse); color: var(--on-inverse); font-weight: 700; font-size: 14px;
   display: flex; align-items: center; justify-content: center;
 }
-.steps pre { background: var(--surface); }
+.steps pre { background: var(--tile); }
 .steps p { font-size: 14px; }
 .defs { display: grid; grid-template-columns: 150px 1fr; gap: 12px 20px; margin: 0 0 14px; font-size: 14.5px; line-height: 1.6; }
 .defs dt { font-weight: 600; }
@@ -475,3 +487,39 @@ table.grid { width: 100%; border-collapse: collapse; }
   .defs, .status-row { grid-template-columns: 1fr; gap: 4px; }
 }
 .guide code.example { display: inline-block; margin-top: 6px; white-space: nowrap; max-width: 100%; overflow: auto; }
+
+/* Prompt injection (internal/inject) */
+.icon.injection { color: var(--serious); }
+.explain.injection { background: var(--warning-wash); border-radius: var(--radius); padding: 12px 14px; }
+.explain.injection p { margin: 4px 0; }
+.explain.injection ul { margin: 4px 0 6px; padding-left: 20px; }
+.small { font-size: 12.5px; }
+.inj-flag { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; font-family: var(--font); font-size: 12px; color: var(--ink); }
+
+/* Rule builder (SpanDetail) */
+.rb { display: grid; gap: 10px; }
+.rb-row { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 10px; align-items: start; }
+.rb-label { color: var(--ink-2); font-size: 13px; padding-top: 7px; }
+.rb-options { display: grid; gap: 6px; padding-top: 6px; }
+.rb-options label { display: flex; gap: 8px; align-items: center; }
+.rb-cond { display: flex; flex-wrap: wrap; gap: 6px; }
+.rb-cond input { flex: 1; min-width: 160px; }
+.drawer pre.rb-yaml { margin: 4px 0 0; padding: 14px 16px; border-radius: var(--radius-sm); background: var(--tile); color: var(--on-tile); }
+.rb-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.rb-preview { background: var(--fill); border-radius: var(--radius); padding: 10px 14px; font-size: 13.5px; }
+.rb-preview p { margin: 4px 0; }
+.rb-examples { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: 12.5px; }
+.rb-examples li { display: flex; gap: 10px; }
+
+/* Policy simulation */
+.card.sim { margin-top: 24px; }
+.sim-body { padding: 6px 22px 22px; }
+.sim-body table.grid { margin-top: 8px; }
+.sim textarea { width: 100%; min-height: 260px; font-family: var(--mono); font-size: 12.5px; padding: 12px; border-radius: var(--radius);
+  border: 1px solid var(--hairline); background: var(--surface); color: var(--ink); resize: vertical; box-sizing: border-box; }
+.sim-bar { display: flex; gap: 8px; align-items: center; margin: 10px 0 4px; flex-wrap: wrap; }
+.sim-tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin: 14px 0; }
+.sim-tile { background: var(--fill); border-radius: var(--radius); padding: 10px 14px; }
+.sim-tile .value { font-size: 22px; font-weight: 700; }
+.sim-tile .label { font-size: 12.5px; color: var(--ink-2); }
+.badge.builtin { font-size: 12px; color: var(--ink-2); }

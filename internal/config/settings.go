@@ -51,6 +51,14 @@ type Settings struct {
 	// rule: AskInClaude (Claude Code's own prompt) or AskInWeb (the web UI).
 	HookAsk string
 
+	// InjectionScan looks for prompt injection in tool results;
+	// InjectionWarn also tells the model, next to the result.
+	InjectionScan bool
+	InjectionWarn bool
+	// SelfProtection asks before an agent changes the monitor's own files,
+	// hooks or service (policy.Protection).
+	SelfProtection bool
+
 	Source string // config file that was read; "" if none
 }
 
@@ -93,6 +101,11 @@ type rawSettings struct {
 	Hook struct {
 		Ask *string `yaml:"ask"`
 	} `yaml:"hook"`
+	Injection struct {
+		Scan *bool `yaml:"scan"`
+		Warn *bool `yaml:"warn"`
+	} `yaml:"injection"`
+	SelfProtection *bool `yaml:"self_protection"`
 }
 
 // Where a Claude Code hook asks for approval.
@@ -101,17 +114,25 @@ const (
 	AskInWeb    = "web"
 )
 
-// LoadSettings reads the config file (a missing file is fine) and applies
-// environment variables on top. Flags are applied by the caller.
-func LoadSettings() (Settings, error) {
-	s := Settings{
+// DefaultSettings are the settings without a config file or environment.
+func DefaultSettings() Settings {
+	return Settings{
 		MaxContentBytes:     DefaultMaxContentBytes,
 		SensitiveCategories: true,
 		Retention:           DefaultRetention,
 		AskTimeout:          DefaultAskTimeout,
 		AskNotify:           true,
 		HookAsk:             AskInClaude,
+		InjectionScan:       true,
+		InjectionWarn:       true,
+		SelfProtection:      true,
 	}
+}
+
+// LoadSettings reads the config file (a missing file is fine) and applies
+// environment variables on top. Flags are applied by the caller.
+func LoadSettings() (Settings, error) {
+	s := DefaultSettings()
 	path := SettingsPath()
 	data, err := os.ReadFile(path)
 	switch {
@@ -186,6 +207,15 @@ func (s *Settings) parse(data []byte) error {
 	if raw.Ask.Notify != nil {
 		s.AskNotify = *raw.Ask.Notify
 	}
+	if raw.Injection.Scan != nil {
+		s.InjectionScan = *raw.Injection.Scan
+	}
+	if raw.Injection.Warn != nil {
+		s.InjectionWarn = *raw.Injection.Warn
+	}
+	if raw.SelfProtection != nil {
+		s.SelfProtection = *raw.SelfProtection
+	}
 	return nil
 }
 
@@ -197,6 +227,9 @@ func (s *Settings) applyEnv() error {
 		{"MONITOR_CAPTURE_CONTENT", &s.CaptureTools}, // old name of MONITOR_CAPTURE_TOOLS
 		{"MONITOR_CAPTURE_TOOLS", &s.CaptureTools},
 		{"MONITOR_CAPTURE_PROMPTS", &s.CapturePrompts},
+		{"MONITOR_INJECTION_SCAN", &s.InjectionScan},
+		{"MONITOR_INJECTION_WARN", &s.InjectionWarn},
+		{"MONITOR_SELF_PROTECTION", &s.SelfProtection},
 	} {
 		if v, ok := os.LookupEnv(e.name); ok && v != "" {
 			b, err := strconv.ParseBool(v)

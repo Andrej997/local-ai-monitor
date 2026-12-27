@@ -27,6 +27,10 @@
   {:else if kind === 'redacted'}
     <rect x="2.5" y="7.4" width="11" height="7.6" rx="1.8" fill="currentColor" />
     <path d="M4.9 7.6V4.9a3.1 3.1 0 0 1 6.2 0v2.7" stroke="currentColor" stroke-width="1.6" fill="none" />
+  {:else if kind === 'injection'}
+    <path d="M8 .9l7.1 7.1L8 15.1.9 8z" fill="currentColor" stroke="currentColor" stroke-linejoin="round" />
+    <path d="M8 4.5v4.2" stroke="#fff" stroke-width="1.7" stroke-linecap="round" />
+    <circle cx="8" cy="11.4" r=".95" fill="#fff" />
   {:else if kind === 'conditional'}
     <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.6" />
     <path d="M8 1.8a6.2 6.2 0 0 1 0 12.4z" fill="currentColor" />

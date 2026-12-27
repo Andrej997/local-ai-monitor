@@ -3,7 +3,9 @@
 
 // Package api is the JSON API behind the web UI.
 //
-// Every endpoint but one is GET and changes nothing. The exception is the
+// Every endpoint but two is GET and changes nothing. The policy simulation
+// is a POST only because it carries a draft policy; it changes nothing
+// either. The other exception is the
 // decision on a call that awaits approval (policy action "ask"): it is a
 // POST that needs the per-process token from /api/v1/status, a JSON body
 // and a loopback Origin. A page on another site can neither read the token
@@ -17,6 +19,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"mime"
 	"net/http"
 	"os"
@@ -26,6 +30,7 @@ import (
 
 	"github.com/Andrej997/local-ai-monitor/internal/event"
 	"github.com/Andrej997/local-ai-monitor/internal/policy"
+	"github.com/Andrej997/local-ai-monitor/internal/simulate"
 	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
 	"github.com/Andrej997/local-ai-monitor/pkg/ext"
 )
@@ -50,6 +55,9 @@ type Info struct {
 	Retention        string   `json:"retention"`
 	OTLPEndpoint     string   `json:"otlp_endpoint,omitempty"`
 	AskTimeoutS      int      `json:"ask_timeout_s"`
+	InjectionScan    bool     `json:"injection_scan"`
+	InjectionWarn    bool     `json:"injection_warn"`
+	SelfProtection   bool     `json:"self_protection"`
 }
 
 // Server serves the API.
@@ -132,6 +140,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/traces", s.guard(read, s.needStore(s.traces)))
 	mux.HandleFunc("GET /api/v1/traces/{id}", s.guard(read, s.needStore(s.trace)))
 	mux.HandleFunc("GET /api/v1/policy", s.guard(ext.ActionReadPolicy, s.policy))
+	mux.HandleFunc("POST /api/v1/policy/simulate", s.guard(ext.ActionReadEvents, s.needStore(s.simulate)))
 	mux.HandleFunc("GET /api/v1/spans/{span_id}/content", s.guard(ext.ActionReadContent, s.needStore(s.content)))
 	mux.HandleFunc("GET /api/v1/approvals", s.guard(ext.ActionReadApprovals, s.needStore(s.approvals)))
 	mux.HandleFunc("POST /api/v1/approvals/{id}", s.guard(ext.ActionDecideApproval, s.needStore(s.decide)))
@@ -560,16 +569,113 @@ func (s *Server) policy(w http.ResponseWriter, r *http.Request) {
 		}
 		rules = append(rules, Rule{Name: rl.Name, Action: string(rl.Action), Match: m, When: conds, Hits: toHits(rl.Name)})
 	}
-	_, statErr := os.Stat(s.Info.PolicyPath)
+	text, statErr := readPolicyText(s.Info.PolicyPath)
 	writeJSON(w, map[string]any{
-		"path":         s.Info.PolicyPath,
-		"exists":       statErr == nil,
-		"mode":         p.Mode,
-		"default":      p.Default,
-		"invalid":      p.Invalid,
-		"rules":        rules,
-		"default_hits": toHits(""),
+		"path":            s.Info.PolicyPath,
+		"exists":          statErr == nil,
+		"text":            text,
+		"protection":      policy.ProtectionOn(),
+		"protection_hits": toHits(policy.ProtectRule),
+		"mode":            p.Mode,
+		"default":         p.Default,
+		"invalid":         p.Invalid,
+		"rules":           rules,
+		"default_hits":    toHits(""),
 	})
+}
+
+// maxPolicyText bounds the policy text the API reads and accepts.
+const maxPolicyText = 256 << 10
+
+func readPolicyText(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxPolicyText))
+	return string(b), err
+}
+
+// SimulateRequest asks what a policy would have done with recorded calls.
+type SimulateRequest struct {
+	// Policy is a draft policy file; "" uses the policy file on disk.
+	Policy string `json:"policy"`
+	// AddRule is one rule (YAML) put first in the policy, so its hits are
+	// the calls it would catch; the examples are those calls.
+	AddRule string `json:"add_rule"`
+	Days    int    `json:"days"` // default 7, at most 90
+}
+
+// SimulateExample is one replayed call.
+type SimulateExample struct {
+	Span   Span             `json:"span"`
+	Was    simulate.Outcome `json:"was"`
+	Now    simulate.Outcome `json:"now"`
+	Change string           `json:"change"`
+}
+
+// simulate replays recorded calls through a draft policy or a new rule. It
+// reads, never writes: rules are changed in the policy file.
+func (s *Server) simulate(w http.ResponseWriter, r *http.Request) {
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "expected application/json")
+		return
+	}
+	var req SimulateRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2*maxPolicyText)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	text := req.Policy
+	if text == "" {
+		var err error
+		if text, err = readPolicyText(s.Info.PolicyPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	p, err := policy.Parse([]byte(text))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "policy: "+err.Error())
+		return
+	}
+	focus := ""
+	if req.AddRule != "" {
+		rule, err := policy.ParseRule([]byte(req.AddRule))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "rule: "+err.Error())
+			return
+		}
+		for taken := true; taken; {
+			taken = false
+			for _, x := range p.Rules {
+				if x.Name == rule.Name {
+					rule.Name += "-new"
+					taken = true
+				}
+			}
+		}
+		p.Rules = append([]policy.Rule{rule}, p.Rules...)
+		focus = rule.Name
+	}
+	days := req.Days
+	if days <= 0 {
+		days = 7
+	}
+	days = min(days, 90)
+	rep, err := simulate.Run(r.Context(), s.Store, p, simulate.Options{
+		Since: s.now().Add(-time.Duration(days) * 24 * time.Hour), Focus: focus,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	examples := make([]SimulateExample, 0, len(rep.Examples))
+	for _, e := range rep.Examples {
+		examples = append(examples, SimulateExample{Span: ToSpan(e.Call), Was: e.Was, Now: e.Now, Change: e.Change})
+	}
+	writeJSON(w, map[string]any{"report": rep, "examples": examples, "days": days, "rule": focus})
 }
 
 // ---- status ----

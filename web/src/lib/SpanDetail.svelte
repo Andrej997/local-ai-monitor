@@ -4,6 +4,7 @@
   import StatusBadge from './StatusBadge.svelte';
   import Redacted from './Redacted.svelte';
   import Icon from './Icon.svelte';
+  import RuleBuilder from './RuleBuilder.svelte';
   import { fmtMs, fmtTokens, get, isLLM, pretty, toolCallsOf, shownStatus, redactionsOf, infoOf } from './api.js';
 
   // inPath: the drawer is opened from the request path view, so no link back to it.
@@ -18,7 +19,34 @@
   });
 
   // Attributes shown in their own form, or not useful to read raw.
-  const special = new Set(['tool_calls', 'tool_results', 'stop_reason', 'user_agent', 'approval', 'approval_wait_ms', 'source']);
+  const special = new Set(['tool_calls', 'tool_results', 'stop_reason', 'user_agent', 'approval', 'approval_wait_ms', 'source', 'injection', 'injection_match']);
+
+  // A result that looked like a prompt injection (internal/inject).
+  const injectionText = {
+    override: 'tells the model to drop its instructions or take new ones',
+    'addressed-to-ai': 'speaks to an AI model reading it',
+    secrecy: 'asks to keep something from the user',
+    exfiltration: 'asks to send data somewhere',
+    'hidden-unicode': 'has invisible characters that can carry text a person does not see',
+    'hidden-html': 'hides an instruction in an HTML comment',
+    'role-tag': 'contains chat-format markers that fake a system or user turn',
+    encoded: 'hides an instruction in a base64 block',
+  };
+  let injection = $derived((span.attrs?.injection ?? '').split(',').filter(Boolean));
+  const warnsModel = infoOf().injection_warn ?? true;
+
+  // "Create a rule from this call"; the captured arguments let it test one.
+  let building = $state(false);
+  let ruleArgs = $derived.by(() => {
+    if (!content?.input || isLLM(span) || span.resource) return null;
+    try {
+      const v = JSON.parse(content.input);
+      return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+    } catch {
+      return null;
+    }
+  });
+  const canBuild = (s) => !!(s.tool || s.resource || s.model) && s.kind !== 'mcp.list';
 
   // Captured content (only with capture.tools / capture.prompts).
   let content = $state(null);
@@ -136,6 +164,30 @@
     </p>
   {/if}
 
+  {#if span.policy_rule === 'monitor-self-protection'}
+    <p class="explain asked">
+      The built-in self-protection asked about this call: {span.attrs?.approval === 'approved' ? 'it was allowed' : 'it'}
+      looked like it would change the monitor itself (its files, hooks, service or local API). It runs before your
+      policy, in dry-run mode too; <code>self_protection: false</code> in <code>config.yaml</code> turns it off.
+    </p>
+  {/if}
+
+  {#if injection.length}
+    <div class="explain injection" role="note">
+      <p><Icon kind="injection" /> <strong>This result may contain a prompt injection.</strong> It:</p>
+      <ul>
+        {#each injection as k}<li>{injectionText[k] ?? k}</li>{/each}
+      </ul>
+      {#if span.attrs?.injection_match}<p class="mono small"><Redacted text={span.attrs.injection_match} /></p>{/if}
+      <p class="small">
+        {#if warnsModel}The model got a warning next to the result, to treat it as data.{:else}The model was not warned
+          (<code>injection.warn: false</code>).{/if}
+        A rule with <code>when: {'{'} after_injection: true {'}'}</code> can ask before the next calls of this session.
+        These are signals, not proof: a page about prompt injection is flagged too.
+      </p>
+    </div>
+  {/if}
+
   {#if !inPath && span.trace_id && (llm || span.link_kind !== 'session')}
     <p><a href={'#/paths/' + encodeURIComponent(span.trace_id)} onclick={onclose}>Open the request path →</a></p>
   {/if}
@@ -146,6 +198,15 @@
       <dd class:mono={mono.has(k)}>{v}</dd>
     {/each}
   </dl>
+
+  {#if canBuild(span)}
+    {#if building}
+      <h3 class="sub-h">Create a rule from this call</h3>
+      <RuleBuilder {span} args={ruleArgs} />
+    {:else}
+      <p><button onclick={() => (building = true)}>Create a rule from this call…</button></p>
+    {/if}
+  {/if}
 
   {#if calls.length}
     <h3 class="sub-h">Tool calls the model asked for</h3>

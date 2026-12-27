@@ -23,6 +23,9 @@ It is a single Go binary with a local web UI. No account, no cloud, no telemetry
 - **Policy in YAML:** `allow`, `deny` or `ask` by server, tool, arguments (`path_under`, `regex`, …), LLM provider or model.
 - **Stops secrets from leaving:** a rule with `contains_secret` asks or blocks when an API key, token, private key or password is about to go out in a tool call, such as a `curl` command or a web request. Dry-run mode to see what would be blocked. Changes apply within a second; an invalid policy blocks everything (fail-closed).
 - **Approve risky calls:** `ask` rules hold a call until you click Allow or Deny in the web UI, with a desktop notification.
+- **Flags prompt injection:** tool results (web pages, files, e-mails) are scanned for text written to steer the model: "ignore previous instructions", "do not tell the user", hidden Unicode, instructions in HTML comments or base64. The call is marked, the model gets a warning, and an `after_injection` rule can ask before what comes next.
+- **Rules from real calls:** open a call and get the YAML of a rule that matches it, with how many recorded calls it would have caught. Replay the recorded calls through a draft policy before you enforce it, in the UI or with `monitor policy simulate`.
+- **Guards itself:** a built-in rule asks before an agent edits the policy, removes the Claude Code hook, stops the service or calls the monitor's local API.
 - **LLM proxy** for the Anthropic and OpenAI APIs (and OpenAI-compatible ones such as Ollama or vLLM): model, tokens and the tools each response asked for, streamed through without delay.
 - **Request paths:** LLM calls and the tool calls they caused, linked into one trace per agent task, with a waterfall view.
 - **Private by default:** only metadata is stored. Content capture is opt-in, and then always redacted: API keys, passwords, e-mail addresses, card numbers, IBANs, and special categories of personal data (health, religion, …) through language packs you can extend.
@@ -91,7 +94,7 @@ Everything is undone with `monitor hook uninstall` and `monitor uninstall`.
 
 ## Contents
 
-- [Policy](#policy) · [Secrets leaving the machine](#secrets-leaving-the-machine) · [Ask before running](#ask-before-running)
+- [Policy](#policy) · [Secrets leaving the machine](#secrets-leaving-the-machine) · [Ask before running](#ask-before-running) · [Try rules on recorded calls](#try-rules-on-recorded-calls) · [Prompt injection](#prompt-injection) · [Self-protection](#self-protection)
 - [Claude Code hook](#every-claude-code-tool-call-hook)
 - [MCP servers from config files](#mcp-servers-from-config-files-claude-desktop-cursor-claude-code) · [by hand](#use-with-an-mcp-client-by-hand)
 - [LLM calls and request paths](#llm-calls-and-request-paths)
@@ -106,6 +109,7 @@ Everything is undone with `monitor hook uninstall` and `monitor uninstall`.
 monitor policy init      # writes ~/.monitor/policy.yaml in dry-run mode
 monitor policy check     # validates it
 monitor policy test --server filesystem --tool write_file --args '{"path":"/etc/hosts"}'
+monitor policy simulate  # replays the recorded calls through it
 ```
 
 ```yaml
@@ -129,7 +133,7 @@ The policy works like this:
 - **Blocked tool calls are not sent to the server.** The agent gets a tool error that names the rule, so the model can adapt.
 - **Tools that are always denied are hidden** from `tools/list`.
 - **`path_under` / `not_path_under` clean `..` before comparing.** On macOS and Windows they also ignore case. Relative paths count as suspicious: deny rules apply to them, allow rules don't.
-- **Condition operators:** `equals`, `prefix`, `contains`, `regex`, `path_under`, `contains_secret`, plus a `not_` form of each.
+- **Condition operators:** `equals`, `prefix`, `contains`, `regex`, `path_under`, `contains_secret`, `after_injection`, plus a `not_` form of each.
 
 ### Secrets leaving the machine
 
@@ -162,7 +166,42 @@ The reason names what was found, e.g. `rule "secrets-in-tool-calls" requires app
 - Other calls keep flowing while one waits. If the client cancels the request, the wait ends and nothing is sent.
 - The arguments shown for a decision are deleted once it is made; with capture off, nothing of them is kept.
 - In `dry-run` mode an ask rule is only recorded.
-- Limitation: ask protects against an agent's mistakes, not against an agent that sets out to get around it. An agent with a shell runs as your user and could edit the policy or call the local API itself. The decision endpoint needs a per-process token, a JSON body and a local `Origin`, which stops web pages, not local programs.
+- Limitation: ask protects against an agent's mistakes, not against an agent that sets out to get around it. An agent with a shell runs as your user and could edit the policy or call the local API itself (the [self-protection](#self-protection) catches the plain attempts). The decision endpoint needs a per-process token, a JSON body and a local `Origin`, which stops web pages, not local programs.
+
+### Try rules on recorded calls
+
+- **From a call:** open a call in the web UI and choose *Create a rule from this call*. Pick deny, ask or allow, how wide the match is (this tool, any server's tool of that name, the whole server; for LLM calls the model or the provider) and, with `capture.tools` on, a condition on one argument. You get the YAML to paste into the policy, and how many calls of the last 7 days it would have decided.
+- **A whole draft:** the Policy screen replays the recorded calls through an edited copy of the policy and lists every call it would handle differently: newly denied, newly asked, no longer denied. From the terminal, `monitor policy simulate --policy draft.yaml --days 30`.
+- Nothing is saved from the UI: rules are changed in the file.
+- Arguments are stored only with `capture.tools` on, and then redacted. A rule that tests arguments cannot be decided for a call without them; such calls are counted as *unknown*, not guessed. Redacted credentials still count for `contains_secret`, through their `[REDACTED:<kind>]` marks.
+
+### Prompt injection
+
+A web page, file, issue or e-mail can carry text written for the AI that reads it. Every tool result the monitor sees (Claude Code tools through the hook, MCP servers through `monitor wrap` and the HTTP proxy) is scanned for:
+
+- phrases from the language packs (key `injection`, English and Serbian built in): instructions to drop earlier instructions, text addressed to an AI, requests to keep something from the user, requests to send keys or files somewhere;
+- invisible Unicode that can carry text (tag characters, runs of zero-width characters, bidirectional overrides), instructions inside HTML comments or base64 blocks, and chat-format markers such as `<|im_start|>` or `[INST]`.
+
+A hit marks the call (*injection?* in the UI, filter `status=injection`), and the model gets a warning next to the result to treat it as data: `additionalContext` in Claude Code, an extra text item in an MCP result. To hold what comes next for your answer:
+
+```yaml
+  - name: confirm-after-injection
+    match: { tool: "*" }
+    when: { after_injection: true }    # a result in this session was flagged in the last 15 minutes
+    action: ask
+```
+
+These are signals, not a classifier: a paraphrase slips through, and a page that explains prompt injection is flagged too. Only the kinds found are stored, plus the matched text when `capture.tools` is on. `injection.scan: false` turns the scan off, `injection.warn: false` keeps the marks but stops the warning. Model calls through the LLM proxy are not scanned yet.
+
+### Self-protection
+
+A built-in rule, `monitor-self-protection`, asks before a tool call that would change the monitor itself:
+
+- writing to `~/.monitor` (policy, settings, database), the monitor binary, the MCP client configs, Claude Code's settings (`~/.claude/settings.json`, and any project's `.claude/settings.json` or `settings.local.json`, where hooks can be turned off), or the service file;
+- `monitor hook uninstall`, `monitor uninstall`, `monitor service uninstall`, stopping the service with `launchctl` or `systemctl`, killing the monitor;
+- any request to the local API (`http://127.0.0.1:<port>/api/v1/…`).
+
+Reading these files is fine (`Read`, `cat`, MCP `read_*` tools). It runs before the policy file and ahead of extensions, in `dry-run` mode too, because a policy the agent can rewrite protects nothing. `self_protection: false` in `config.yaml` turns it off. It catches mistakes and plain attempts, not an agent that works around it on purpose (an obfuscated command, a script written elsewhere and run).
 
 ## Every Claude Code tool call (hook)
 
@@ -281,7 +320,7 @@ The UI is embedded in the binary. It has four views and a built-in **Guide** (wh
 
 Calls waiting for approval appear above every view. Like the proxy, the API accepts only local requests. The UI is served with a strict Content-Security-Policy.
 
-The API under `/api/v1/` is GET only, except the decision on a call that awaits approval (see *Ask before running*).
+The API under `/api/v1/` is GET only, except the decision on a call that awaits approval (see *Ask before running*) and the policy simulation, a POST that carries a draft policy and changes nothing.
 
 ## Watch from the terminal
 
@@ -346,6 +385,12 @@ otlp:
 ask:
   timeout: 60s         # 5s to 10m
   notify: true         # desktop notification
+hook:
+  ask: claude          # or web: answer ask rules in the web UI instead of Claude Code's prompt
+injection:
+  scan: true           # look for prompt injection in tool results
+  warn: true           # and warn the model next to the result
+self_protection: true  # ask before an agent changes the monitor itself
 ```
 
 ## Environment
@@ -366,6 +411,8 @@ ask:
 | `MONITOR_RETENTION` | `30d` |
 | `MONITOR_OTLP_ENDPOINT` | (no export) |
 | `MONITOR_ASK_TIMEOUT` | `60s` |
+| `MONITOR_INJECTION_SCAN` / `MONITOR_INJECTION_WARN` | `true` |
+| `MONITOR_SELF_PROTECTION` | `true` |
 
 ## How it works
 
@@ -407,7 +454,7 @@ ask:
 ### Local API and UI
 
 - The UI, API and HTTP proxies listen on loopback only, and refuse any request whose `Host` or `Origin` is not local (DNS rebinding).
-- The API is read-only (GET). The one exception is an approval decision, which needs the per-run token (only readable by the UI), a JSON body and a local `Origin`. That stops web pages, not local programs. Rules are edited in `policy.yaml`, not in the UI, until there is authentication.
+- The API is read-only. It changes something in one place only: an approval decision, which needs the per-run token (only readable by the UI), a JSON body and a local `Origin`. That stops web pages, not local programs. Rules are edited in `policy.yaml`, not in the UI, until there is authentication.
 - `monitor install` changes only the server entries of a client config and copies every other byte as it was (key order, large numbers), keeps a backup (mode 0600) and writes atomically. Uninstall needs no saved state: the original command is kept after `--`.
 
 ## Known limitations
@@ -415,7 +462,7 @@ ask:
 - Remote MCP servers that use OAuth may not work through the proxy (the client's OAuth discovery would reach localhost), which is why `--remote` is opt-in. The legacy SSE transport is not supported, nor is Gemini.
 - Subagents (Claude Code `Task`) start their own conversation, so they show up as separate request paths.
 - A stdio server that is wrapped *and* seen by the hook is recorded twice. If the hook process crashes, the call goes through.
-- Special categories are found by vocabulary: paraphrase is missed, names are not recognized.
+- Special categories are found by vocabulary: paraphrase is missed, names are not recognized. The same goes for prompt injection phrases.
 - Remembered approvals ("allow for this session") and approving from the terminal are left out on purpose for now, so every approval is a deliberate click.
 
 ## Extending
@@ -442,7 +489,7 @@ pkg/ext/                public extension API (interfaces and their defaults)
 pkg/app/                public entry point: app.Main(args, ext.Set)
 internal/bridge/        connects pkg/ext to the internals, contains extension failures
 internal/cli/           wrap, serve, install, uninstall, tail, policy, prune
-internal/api/           JSON API + SSE stream for the UI (GET only, plus approval decisions)
+internal/api/           JSON API + SSE stream for the UI (GET only, plus approval decisions and the read-only simulation)
 internal/web/           embedded UI build (dist/ is generated from web/)
 web/                    UI source: Svelte 5 + Vite
 internal/mcp/           Session (policy + recording), stdio proxy, HTTP proxy
@@ -450,7 +497,9 @@ internal/llm/           LLM proxy: Anthropic/OpenAI adapters, SSE tee, trace ass
 internal/correlate/     links MCP tool calls to the LLM call that asked for them
 internal/clients/       finding and rewriting client configs, order-preserving JSON
 internal/upstream/      servers.yaml: remote route name → real URL
-internal/policy/        rules, conditions, hot reload
+internal/policy/        rules, conditions, hot reload, built-in self-protection
+internal/simulate/      replays recorded calls through a policy or a new rule
+internal/inject/        prompt-injection signals in tool results
 internal/hook/          Claude Code PreToolUse/PostToolUse hook
 internal/approval/      action "ask": held calls, decisions, heartbeat, notifications
 internal/content/       content capture (redaction + size limit), off by default
