@@ -15,7 +15,7 @@
 
 It is a single Go binary with a local web UI. No account, no cloud, no telemetry: nothing leaves your machine except the requests your tools were already sending (and, only if you turn it on, an export to your own OpenTelemetry collector).
 
-> **Status: early development.** It works day to day, but there are no releases yet, and commands, settings and the extension API may still change.
+> **Status: early development.** It works day to day and v0.1.0 is the first release, but commands, settings and the extension API may still change. Features added since v0.1.0 (policy simulation, prompt injection signals, self-protection, data-flow rules) are on `main` until the next release.
 
 ## Features
 
@@ -52,7 +52,7 @@ The macOS binaries are not notarized by Apple yet. If macOS refuses to open one 
 go install github.com/Andrej997/local-ai-monitor/cmd/monitor@latest
 ```
 
-This puts `monitor` in `$(go env GOPATH)/bin`. `monitor version` shows what you have.
+This puts `monitor` in `$(go env GOPATH)/bin`. `monitor version` shows what you have. `@latest` is the latest release; `@main` builds the newest commit on `main`, with the features that are not released yet.
 
 From source:
 
