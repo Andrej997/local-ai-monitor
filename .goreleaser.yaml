@@ -4,6 +4,11 @@
 # Release builds: `git tag v0.1.0 && git push origin v0.1.0` runs
 # .github/workflows/release.yml, which runs GoReleaser with this file.
 # Try it locally: goreleaser release --snapshot --clean
+#
+# Besides the archives, each release builds .deb and .rpm packages and
+# pushes a Homebrew cask to github.com/Andrej997/homebrew-tap. The cask is
+# pushed over SSH with a deploy key of that repo, given to the workflow as
+# the HOMEBREW_TAP_KEY secret; without the secret that step is skipped.
 version: 2
 
 project_name: local-ai-monitor
@@ -34,6 +39,58 @@ archives:
       - README.md
       - THIRD_PARTY_LICENSES.md
 
+nfpms:
+  - id: packages
+    package_name: local-ai-monitor
+    file_name_template: "{{ .ConventionalFileName }}"
+    vendor: Andrej Kaločanj Mohači
+    maintainer: Andrej Kaločanj Mohači <andrej.km997@gmail.com>
+    homepage: https://github.com/Andrej997/local-ai-monitor
+    description: |-
+      Local monitor for AI agents: records LLM, MCP and Claude Code tool
+      calls on your machine and enforces a policy before they run.
+    license: AGPL-3.0-only
+    section: utils
+    formats: [deb, rpm]
+    bindir: /usr/bin
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/local-ai-monitor/LICENSE
+      - src: NOTICE
+        dst: /usr/share/doc/local-ai-monitor/NOTICE
+      - src: README.md
+        dst: /usr/share/doc/local-ai-monitor/README.md
+      - src: THIRD_PARTY_LICENSES.md
+        dst: /usr/share/doc/local-ai-monitor/THIRD_PARTY_LICENSES.md
+
+homebrew_casks:
+  - name: local-ai-monitor
+    binaries: [monitor]
+    homepage: https://github.com/Andrej997/local-ai-monitor
+    description: Local monitor and policy for AI agents' LLM, MCP and tool calls
+    directory: Casks
+    commit_author:
+      name: Andrej Kaločanj Mohači
+      email: andrej.km997@gmail.com
+    commit_msg_template: "local-ai-monitor {{ .Tag }}"
+    # Prereleases (v1.0.0-rc1) are not pushed; nothing is pushed without the key.
+    skip_upload: '{{ if index .Env "HOMEBREW_TAP_KEY" }}auto{{ else }}true{{ end }}'
+    repository:
+      owner: Andrej997
+      name: homebrew-tap
+      branch: main
+      git:
+        url: git@github.com:Andrej997/homebrew-tap.git
+        private_key: '{{ .Env.HOMEBREW_TAP_KEY }}'
+    hooks:
+      post:
+        # The binaries are not notarized yet; without this macOS refuses to
+        # start a binary that Homebrew downloaded.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/monitor"]
+          end
+
 checksum:
   name_template: checksums.txt
 
@@ -45,4 +102,6 @@ changelog:
       - "^Merge "
 
 release:
-  draft: true # review the notes, then publish it on GitHub
+  # Published right away: the Homebrew cask and the packages point at its
+  # files, which a draft does not make public.
+  draft: false

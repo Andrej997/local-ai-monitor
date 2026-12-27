@@ -42,14 +42,24 @@ It is a single Go binary with a local web UI. No account, no cloud, no telemetry
 
 macOS and Linux are tested; Windows builds but is not tested yet. The web UI is embedded in the binary.
 
-**Download a binary** from [Releases](https://github.com/Andrej997/local-ai-monitor/releases): pick the archive for your system (`darwin` is macOS, `arm64` is Apple Silicon), unpack it and put `monitor` somewhere on your `PATH`, for example:
+**With Homebrew** (macOS and Linux):
+
+```sh
+brew install Andrej997/tap/local-ai-monitor
+```
+
+**Debian, Ubuntu, Fedora, RHEL:** download the `.deb` or `.rpm` for your architecture from [Releases](https://github.com/Andrej997/local-ai-monitor/releases) and install it, for example `sudo apt install ./local-ai-monitor_*_amd64.deb` or `sudo dnf install ./local-ai-monitor-*.x86_64.rpm`. It puts `monitor` in `/usr/bin`.
+
+After an upgrade (`brew upgrade`, a new package), run `monitor service restart` if you use the background service, so it runs the new version. The hooks and client configs keep working: they point at the stable path (such as `/opt/homebrew/bin/monitor` or `/usr/bin/monitor`), not at a folder of one version.
+
+**Or download a binary** from [Releases](https://github.com/Andrej997/local-ai-monitor/releases): pick the archive for your system (`darwin` is macOS, `arm64` is Apple Silicon), unpack it and put `monitor` somewhere on your `PATH`, for example:
 
 ```sh
 tar xzf local-ai-monitor_*_darwin_arm64.tar.gz monitor
 mkdir -p ~/.local/bin && mv monitor ~/.local/bin/
 ```
 
-The macOS binaries are not notarized by Apple yet. If macOS refuses to open one that you downloaded with a browser, run `xattr -d com.apple.quarantine ~/.local/bin/monitor` once. `checksums.txt` in each release has the SHA-256 of every archive.
+The macOS binaries are not notarized by Apple yet (Homebrew removes the quarantine flag for you). If macOS refuses to open one that you downloaded with a browser, run `xattr -d com.apple.quarantine ~/.local/bin/monitor` once. `checksums.txt` in each release has the SHA-256 of every archive.
 
 **Or with Go** (1.26 or newer):
 

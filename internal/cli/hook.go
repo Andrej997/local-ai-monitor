@@ -138,10 +138,7 @@ func runHookInstall(verb string, args []string) int {
 	exe := *monitorPath
 	if exe == "" {
 		var err error
-		if exe, err = os.Executable(); err == nil {
-			exe, err = filepath.EvalSymlinks(exe)
-		}
-		if err != nil {
+		if exe, err = stableExe(); err != nil {
 			fmt.Fprintln(os.Stderr, "cannot find this binary:", err)
 			return 1
 		}

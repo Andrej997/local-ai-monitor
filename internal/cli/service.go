@@ -55,14 +55,9 @@ func realServiceHost() (serviceHost, error) {
 	if h.home, err = os.UserHomeDir(); err != nil {
 		return h, err
 	}
-	exe, err := os.Executable()
-	if err != nil {
+	if h.exe, err = stableExe(); err != nil {
 		return h, err
 	}
-	if exe, err = filepath.EvalSymlinks(exe); err != nil {
-		return h, err
-	}
-	h.exe = exe
 	return h, nil
 }
 

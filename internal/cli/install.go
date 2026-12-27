@@ -137,23 +137,25 @@ func installCmd(verb string, args []string) int {
 	return 0
 }
 
-// selfPath is the absolute, symlink-free path of the monitor binary that
+// selfPath is the absolute path of the monitor binary (see stableExe) that
 // client configs should launch.
 func selfPath(override string) (string, error) {
-	p := override
-	if p == "" {
-		exe, err := os.Executable()
+	var p string
+	if override == "" {
+		exe, err := stableExe()
 		if err != nil {
 			return "", err
 		}
 		p = exe
-	}
-	p, err := filepath.Abs(p)
-	if err != nil {
-		return "", err
-	}
-	if resolved, err := filepath.EvalSymlinks(p); err == nil {
-		p = resolved
+	} else {
+		abs, err := filepath.Abs(override)
+		if err != nil {
+			return "", err
+		}
+		p = abs
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			p = resolved
+		}
 	}
 	if strings.Contains(p, string(filepath.Separator)+"go-build") {
 		return "", errors.New("this binary is temporary (go run); build it with `go build` or pass --monitor-path")
