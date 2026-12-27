@@ -1,7 +1,7 @@
 <!-- Copyright (c) 2026 Andrej Kaločanj Mohači
      SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  import { get, stream, fmtCount, fmtTime, fmtMs, fmtTokens, targetOf, isLLM, shownStatus } from '../lib/api.js';
+  import { get, stream, fmtCount, fmtTime, fmtMs, fmtTokens, targetOf, isLLM, shownStatus, destIPOf } from '../lib/api.js';
   import StatusBadge from '../lib/StatusBadge.svelte';
   import Icon from '../lib/Icon.svelte';
   import SpanDetail from '../lib/SpanDetail.svelte';
@@ -289,6 +289,7 @@
           <th>Server / provider</th>
           <th>Method</th>
           <th>Tool / model</th>
+          <th>Destination IP</th>
           <th>Rule</th>
           <th class="num">Duration</th>
           <th>Client</th>
@@ -296,6 +297,7 @@
       </thead>
       <tbody>
         {#each rows as r (r.id)}
+          {@const dip = destIPOf(r)}
           <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
           <tr
             class="clickable {r.status}"
@@ -325,6 +327,9 @@
               {#if r.redactions}
                 <span class="red-count" title={`${r.redactions} ${r.redactions === 1 ? 'value was' : 'values were'} redacted before storage. Open the request to see where.`}><Icon kind="redacted" />{r.redactions} redacted</span>
               {/if}
+            </td>
+            <td class="mono dest-ip" title={dip?.title ?? ''}>
+              {#if dip?.ip}{dip.ip}{#if dip.more}<span class="muted"> +{dip.more}</span>{/if}{:else if dip?.kind === 'dns'}<span class="muted">unresolved</span>{:else if dip}<span class="muted">–</span>{/if}
             </td>
             <td class="mono">{ruleOf(r)}</td>
             <td class="num">{r.status === 'blocked' ? '–' : fmtMs(r.duration_ms)}</td>

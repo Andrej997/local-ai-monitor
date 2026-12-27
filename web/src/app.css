@@ -233,6 +233,8 @@ table.grid { width: 100%; border-collapse: collapse; }
 .grid .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .grid .time { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-2); }
 .grid .target { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grid .dest-ip { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dest-ips { margin: 4px 0 4px 22px; padding: 0; }
 .grid tr.clickable { cursor: pointer; }
 .grid tr.clickable:hover td { background: var(--hover); }
 .grid tr.sel td { background: var(--selected); }

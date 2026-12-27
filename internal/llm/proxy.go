@@ -28,10 +28,13 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Andrej997/local-ai-monitor/internal/approval"
@@ -158,7 +161,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // pass forwards a request that is neither checked nor recorded (model
 // lists, file downloads and other non-generation endpoints).
 func (p *Proxy) pass(w http.ResponseWriter, r *http.Request, target *url.URL, body []byte) {
-	resp, err := p.roundTrip(r, target, body)
+	resp, err := p.roundTrip(r, target, body, nil)
 	if err != nil {
 		http.Error(w, "upstream: "+err.Error(), http.StatusBadGateway)
 		return
@@ -313,7 +316,9 @@ func (p *Proxy) call(w http.ResponseWriter, r *http.Request, prov *provider, pat
 		}
 	}
 
-	resp, err := p.roundTrip(r, target, body)
+	var addr upstreamAddr
+	resp, err := p.roundTrip(r, target, body, &addr)
+	addr.attrs(sp)
 	if err != nil {
 		sp.Status, sp.Error, sp.Duration = event.StatusError, "upstream: "+err.Error(), time.Since(start)
 		p.emit(sp)
@@ -479,7 +484,28 @@ func newTraceID() string {
 	return hex.EncodeToString(b[:])
 }
 
-func (p *Proxy) roundTrip(r *http.Request, target *url.URL, body []byte) (*http.Response, error) {
+// upstreamAddr is where a request to the provider went: the IP address of
+// the connection, and whether that is an HTTP proxy rather than the
+// provider itself.
+type upstreamAddr struct {
+	ip       string
+	viaProxy bool
+}
+
+// attrs records the address on a span (dest_ip, dest_ip_via).
+func (a *upstreamAddr) attrs(sp *event.Span) {
+	if a == nil || a.ip == "" {
+		return
+	}
+	sp.Attrs["dest_ip"] = a.ip
+	if a.viaProxy {
+		sp.Attrs["dest_ip_via"] = "proxy"
+	}
+}
+
+// roundTrip forwards a request upstream. addr, when not nil, receives the
+// address of the connection it used.
+func (p *Proxy) roundTrip(r *http.Request, target *url.URL, body []byte, addr *upstreamAddr) (*http.Response, error) {
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)
@@ -498,6 +524,33 @@ func (p *Proxy) roundTrip(r *http.Request, target *url.URL, body []byte) (*http.
 		out.ContentLength = int64(len(body))
 	} else if rd != nil {
 		out.ContentLength = r.ContentLength
+	}
+	if addr != nil {
+		if t, ok := p.cfg.Transport.(*http.Transport); ok && t.Proxy != nil {
+			if u, err := t.Proxy(out); err == nil && u != nil {
+				addr.viaProxy = true
+			}
+		}
+		// The transport may call GotConn from another goroutine.
+		var mu sync.Mutex
+		var ip string
+		out = out.WithContext(httptrace.WithClientTrace(out.Context(), &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) {
+				if info.Conn == nil {
+					return
+				}
+				if host, _, err := net.SplitHostPort(info.Conn.RemoteAddr().String()); err == nil {
+					mu.Lock()
+					ip = host
+					mu.Unlock()
+				}
+			},
+		}))
+		resp, err := p.client.Do(out)
+		mu.Lock()
+		addr.ip = ip
+		mu.Unlock()
+		return resp, err
 	}
 	return p.client.Do(out)
 }

@@ -291,11 +291,13 @@ func (h *Handler) Post(ctx context.Context, in Input, failed bool) *PostOutput {
 	if h.Store == nil || in.ToolUseID == "" {
 		return out
 	}
+	if attrs == nil {
+		attrs = map[string]string{}
+	}
+	// The call ran: from now on its destination may be resolved (destip).
+	attrs["ran"] = "true"
 	if !failed {
 		if src := taintSource(in); src != "" {
-			if attrs == nil {
-				attrs = map[string]string{}
-			}
 			attrs["taint"], attrs["taint_source"] = policy.TaintSecrets, src
 		}
 	}

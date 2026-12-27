@@ -124,6 +124,41 @@ export function redactionsOf(...texts) {
   return by;
 }
 
+// destIPOf: where a call went, as an IP address. LLM calls carry the
+// address of the proxy's own connection (dest_ip); tool calls the answer
+// of a lookup the monitor made after the call ran (dest_ip_dns,
+// "host=ip ip;host2="). Returns null when the call sent nothing out.
+export function destIPOf(s) {
+  const a = s.attrs ?? {};
+  if (a.dest_ip) {
+    return {
+      ip: a.dest_ip, kind: 'connection', hosts: [],
+      title: a.dest_ip_via === 'proxy'
+        ? `${a.dest_ip}: the HTTP proxy the monitor connected through, not ${s.provider} itself`
+        : `${a.dest_ip}: the address the monitor connected to for ${s.provider}`,
+    };
+  }
+  if (!a.dest) return null;
+  const named = a.dest.split(',').filter((d) => d && d !== '?' && d !== 'web-search' && !d.startsWith('mcp:'));
+  if (!named.length) return null;
+  if (s.status === 'blocked' || a.approval === 'asked_in_claude') {
+    return { ip: '', kind: 'not-run', hosts: [], title: 'Not looked up: the call did not run, so it never reached its destination' };
+  }
+  if (a.dest_ip_dns === undefined) {
+    return { ip: '', kind: 'pending', hosts: [], title: 'Not looked up yet (lookups run only for recent calls, while the monitor service runs)' };
+  }
+  const hosts = a.dest_ip_dns.split(';').filter(Boolean).map((p) => {
+    const i = p.lastIndexOf('=');
+    return { host: p.slice(0, i), ips: p.slice(i + 1).split(' ').filter(Boolean) };
+  });
+  const all = hosts.flatMap((h) => h.ips);
+  const lines = hosts.map((h) => `${h.host}: ${h.ips.length ? h.ips.join(', ') : 'did not resolve'}`);
+  return {
+    ip: all[0] ?? '', more: Math.max(0, all.length - 1), kind: 'dns', hosts,
+    title: `${lines.join('\n')}\nLooked up by the monitor after the call; the agent may have used another address of the same host.`,
+  };
+}
+
 export function isLLM(s) {
   return s.kind?.startsWith('llm.');
 }

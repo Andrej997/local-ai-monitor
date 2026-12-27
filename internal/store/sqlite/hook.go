@@ -151,3 +151,52 @@ func (s *Store) TokensSince(ctx context.Context, since time.Time) ([]policy.Mode
 	}
 	return out, rows.Err()
 }
+
+// DestRow is a call that sent data out and whose destination has not been
+// resolved yet (attribute dest, no dest_ip_dns).
+type DestRow struct {
+	SpanID string
+	Dest   string
+}
+
+// PendingDest returns the calls started at or after since that send data
+// out (attribute dest) and have no dest_ip_dns yet, newest first. Calls
+// that did not run are left out: a blocked call, one handed to the
+// client's prompt and not answered, or a hook call with no result yet
+// (attribute ran: the client may still refuse it) never reached its
+// destination, and looking its name up could itself leak data (a secret
+// in a subdomain).
+func (s *Store) PendingDest(ctx context.Context, since time.Time, limit int) ([]DestRow, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT span_id, json_extract(attrs, '$.dest') FROM spans
+		WHERE tenant_id = ? AND start_ns >= ? AND json_extract(attrs, '$.dest') IS NOT NULL
+		  AND json_extract(attrs, '$.dest_ip_dns') IS NULL
+		  AND status != 'blocked'
+		  AND COALESCE(json_extract(attrs, '$.approval'), '') != 'asked_in_claude'
+		  AND (COALESCE(json_extract(attrs, '$.source'), '') != 'hook' OR json_extract(attrs, '$.ran') IS NOT NULL)
+		ORDER BY start_ns DESC LIMIT ?`,
+		event.DefaultTenant, since.UnixNano(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DestRow
+	for rows.Next() {
+		var d DestRow
+		if err := rows.Scan(&d.SpanID, &d.Dest); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// SetDestIP records the resolved addresses of a call's destination
+// (attribute dest_ip_dns), unless the call was blocked in the meantime.
+func (s *Store) SetDestIP(ctx context.Context, spanID, value string) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE spans SET attrs = json_set(attrs, '$.dest_ip_dns', ?)
+		WHERE span_id = ? AND tenant_id = ? AND status != 'blocked'`,
+		value, spanID, event.DefaultTenant)
+	return err
+}

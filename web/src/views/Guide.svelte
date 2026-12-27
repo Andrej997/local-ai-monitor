@@ -288,6 +288,12 @@ rules:
           {#if info.mask_secrets}masking is on: credentials are replaced before the request is sent.{:else}<code>llm_proxy.mask_secrets: true</code>
           in config.yaml replaces them before the request is sent.{/if}
         </li>
+        <li>
+          <strong>Destination IP</strong> (a column in Live): for an LLM call, the address the proxy connected to. For a tool call,
+          {#if info.resolve_dest_ip ?? true}the monitor looks the host up right after the call ran, so behind a CDN the agent may have
+            reached another address of the same host. Blocked or refused calls are never looked up: the lookup itself could leak a
+            secret written into a subdomain.{:else}lookups are off (<code>resolve_dest_ip: false</code>), so only LLM calls have one.{/if}
+        </li>
         <li>These are heuristics over ordinary commands: a script that reads and uploads in one step gets past them.</li>
       </ul>
     </section>

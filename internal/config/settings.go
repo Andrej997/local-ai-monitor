@@ -62,6 +62,10 @@ type Settings struct {
 	// passwords) in a request with redaction marks before it reaches the
 	// provider. Off by default: the model then cannot use them either.
 	MaskSecrets bool
+	// ResolveDestIP looks up the IP addresses of the hosts that tool calls
+	// sent data to, shortly after each call that ran (internal/destip).
+	// On by default.
+	ResolveDestIP bool
 
 	Source string // config file that was read; "" if none
 }
@@ -110,6 +114,7 @@ type rawSettings struct {
 		Warn *bool `yaml:"warn"`
 	} `yaml:"injection"`
 	SelfProtection *bool `yaml:"self_protection"`
+	ResolveDestIP  *bool `yaml:"resolve_dest_ip"`
 	LLMProxy       struct {
 		MaskSecrets *bool `yaml:"mask_secrets"`
 	} `yaml:"llm_proxy"`
@@ -133,6 +138,7 @@ func DefaultSettings() Settings {
 		InjectionScan:       true,
 		InjectionWarn:       true,
 		SelfProtection:      true,
+		ResolveDestIP:       true,
 	}
 }
 
@@ -226,6 +232,9 @@ func (s *Settings) parse(data []byte) error {
 	if raw.LLMProxy.MaskSecrets != nil {
 		s.MaskSecrets = *raw.LLMProxy.MaskSecrets
 	}
+	if raw.ResolveDestIP != nil {
+		s.ResolveDestIP = *raw.ResolveDestIP
+	}
 	return nil
 }
 
@@ -241,6 +250,7 @@ func (s *Settings) applyEnv() error {
 		{"MONITOR_INJECTION_WARN", &s.InjectionWarn},
 		{"MONITOR_SELF_PROTECTION", &s.SelfProtection},
 		{"MONITOR_LLM_MASK_SECRETS", &s.MaskSecrets},
+		{"MONITOR_RESOLVE_DEST_IP", &s.ResolveDestIP},
 	} {
 		if v, ok := os.LookupEnv(e.name); ok && v != "" {
 			b, err := strconv.ParseBool(v)

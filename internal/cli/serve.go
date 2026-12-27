@@ -28,6 +28,7 @@ import (
 	"github.com/Andrej997/local-ai-monitor/internal/config"
 	"github.com/Andrej997/local-ai-monitor/internal/content"
 	"github.com/Andrej997/local-ai-monitor/internal/correlate"
+	"github.com/Andrej997/local-ai-monitor/internal/destip"
 	"github.com/Andrej997/local-ai-monitor/internal/event"
 	"github.com/Andrej997/local-ai-monitor/internal/llm"
 	"github.com/Andrej997/local-ai-monitor/internal/mcp"
@@ -140,6 +141,10 @@ func runServe(args []string) int {
 		host := &approval.Host{St: st, Notify: settings.AskNotify, UIURL: uiURL, Logf: logf}
 		go host.Run(ctx)
 		go runRetention(ctx, st, settings.Retention)
+		if settings.ResolveDestIP {
+			res := &destip.Resolver{Store: st, Logf: logf}
+			go res.Run(ctx, 2*time.Second)
+		}
 		if otlpURL != "" {
 			exp := &otlp.Exporter{Endpoint: settings.OTLPEndpoint, Headers: settings.OTLPHeaders, Source: st, Version: Version, Logf: logf}
 			go exp.Run(ctx, 2*time.Second)
@@ -181,6 +186,7 @@ func runServe(args []string) int {
 			AskTimeoutS:   int(settings.AskTimeout.Seconds()),
 			InjectionScan: settings.InjectionScan, InjectionWarn: settings.InjectionWarn,
 			SelfProtection: settings.SelfProtection, MaskSecrets: settings.MaskSecrets,
+			ResolveDestIP: settings.ResolveDestIP,
 		},
 		Remotes: registry.Names,
 		Token:   newToken(),

@@ -61,6 +61,7 @@ type Info struct {
 	InjectionWarn    bool     `json:"injection_warn"`
 	SelfProtection   bool     `json:"self_protection"`
 	MaskSecrets      bool     `json:"mask_secrets"`
+	ResolveDestIP    bool     `json:"resolve_dest_ip"`
 }
 
 // Server serves the API.

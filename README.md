@@ -387,10 +387,12 @@ monitor serve --open    # http://127.0.0.1:8787/
 ```
 
 The UI is embedded in the binary. It has four views and a built-in **Guide** (what the tool is for, how to connect an agent, what each status means):
-- **Live:** requests as they happen (MCP and LLM), streamed over SSE, with search and filters for layer, server and status. Click a row for details. Tiles show the totals for the last 24 h.
+- **Live:** requests as they happen (MCP and LLM), streamed over SSE, with search and filters for layer, server and status. Click a row for details. Tiles show the totals for the last 24 h. The **Destination IP** column shows where a call went (see below).
 - **Request paths:** one agent task per entry. A waterfall shows each LLM call, the MCP calls it led to (blocked ones marked), and tools the client ran itself, with timing and tokens. Below it, **Changes** shows what the task did to files: one diff per file, with every change linked to the call that made it. Changes that were blocked or never ran are shown greyed out, as what the agent tried to do.
 
 In the details of a tool call, **Why this call** names the LLM call whose response asked for it (with what the model wrote, when prompts are stored, or the prompt it answered) and the tool results the model had just read. When the agent's LLM calls do not go through the monitor (a Claude Code session seen only through the hook), it lists the calls that finished just before in the same session instead. On top it flags a result that looked like a prompt injection (right before the call, or earlier in the session) and secrets read earlier. A file-editing call shows its own diff.
+
+**Destination IP.** For an LLM call it is the address of the connection the proxy made to the provider (or of the HTTP proxy it went through, which the UI then says). A tool call that sends data out (`curl`, `WebFetch`, an MCP tool with a URL) runs in the agent, not in the monitor, so the monitor looks the host up itself, a moment after the call ran; behind a CDN the agent may have reached another address of the same host. Blocked calls, and calls that were refused or never reported a result, are never looked up: they did not reach their destination, and looking up the name could itself leak data, for example a secret written into a subdomain. Lookups run in `monitor serve`, for calls of the last 10 minutes; `resolve_dest_ip: false` in `config.yaml` turns them off.
 
 Diffs need `capture.tools` (they are built from the stored, redacted arguments and results). Claude Code reports the exact hunks of an edit, with line numbers; for other tools the diff is rebuilt from the arguments, without line numbers. A value cut short at `capture.max_bytes` gives an incomplete diff, and the UI says so.
 - **Tools:** every MCP server and its tools, with what the policy does to each one (allowed / depends on arguments / blocked and hidden / would block) and the rules involved. It also shows call, block and error counts.
@@ -469,6 +471,7 @@ injection:
   scan: true           # look for prompt injection in tool results
   warn: true           # and warn the model next to the result
 self_protection: true  # ask before an agent changes the monitor itself
+resolve_dest_ip: true  # look up the IP addresses tool calls sent data to (after they ran)
 llm_proxy:
   mask_secrets: false  # replace credentials in LLM requests before they are sent
 ```
@@ -494,6 +497,7 @@ llm_proxy:
 | `MONITOR_INJECTION_SCAN` / `MONITOR_INJECTION_WARN` | `true` |
 | `MONITOR_SELF_PROTECTION` | `true` |
 | `MONITOR_LLM_MASK_SECRETS` | `false` |
+| `MONITOR_RESOLVE_DEST_IP` | `true` |
 
 ## How it works
 

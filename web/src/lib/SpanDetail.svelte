@@ -7,7 +7,7 @@
   import RuleBuilder from './RuleBuilder.svelte';
   import Why from './Why.svelte';
   import Diff from './Diff.svelte';
-  import { fmtMs, fmtTokens, get, isLLM, pretty, toolCallsOf, shownStatus, redactionsOf, infoOf, editsFiles } from './api.js';
+  import { fmtMs, fmtTokens, get, isLLM, pretty, toolCallsOf, shownStatus, redactionsOf, infoOf, editsFiles, destIPOf } from './api.js';
 
   // inPath: the drawer is opened from the request path view, so no link back to it.
   // onselect(span): open another call in this drawer (from "Why this call").
@@ -33,11 +33,12 @@
   });
 
   // Attributes shown in their own form, or not useful to read raw.
-  const special = new Set(['tool_calls', 'tool_results', 'stop_reason', 'user_agent', 'approval', 'approval_wait_ms', 'source', 'injection', 'injection_match', 'injection_warned', 'taint', 'taint_source', 'dest', 'secrets', 'secrets_masked', 'steps']);
+  const special = new Set(['tool_calls', 'tool_results', 'stop_reason', 'user_agent', 'approval', 'approval_wait_ms', 'source', 'injection', 'injection_match', 'injection_warned', 'taint', 'taint_source', 'dest', 'secrets', 'secrets_masked', 'ran', 'steps', 'dest_ip', 'dest_ip_via', 'dest_ip_dns']);
 
   // Data flow (internal/policy/flow.go): secrets read or sent, and where a call sends data.
   let dests = $derived((span.attrs?.dest ?? '').split(',').filter(Boolean));
   const destName = (d) => d === '?' ? 'a destination the arguments do not show' : d === 'web-search' ? 'a web search' : d.startsWith('mcp:') ? `the ${d.slice(4)} service (MCP)` : d;
+  let dip = $derived(destIPOf(span));
   let flow = $derived(!!(span.attrs?.taint || span.attrs?.secrets_masked || dests.length));
 
   // A result that looked like a prompt injection (internal/inject).
@@ -127,6 +128,7 @@
       ['Duration', span.status === 'blocked' ? '' : fmtMs(span.duration_ms)],
       ['Tokens', u ? `${fmtTokens(u.input)} in · ${fmtTokens(u.cache_read)} cached · ${fmtTokens(u.cache_write)} cache write · ${fmtTokens(u.output)} out` : ''],
       ['Stop reason', span.attrs?.stop_reason],
+      ['Destination IP', dip?.kind === 'connection' ? dip.title : ''],
       ['Sequence steps', (span.attrs?.steps ?? '').split(',').filter(Boolean).map((m) => m.replace(/#(\d+)$/, (_, i) => ` (step ${Number(i) + 1})`)).join(', ')],
       ['Client', span.client],
       ['User agent', span.attrs?.user_agent],
@@ -233,6 +235,14 @@
       {#if dests.length}
         <p><Icon kind="out" /> <strong>Sends data out</strong> to {dests.map(destName).join(', ')}.
           <span class="small">Rules can test this with <code>sends_out: true</code> or an allowlist, <code>not_host_in: [...]</code>.</span></p>
+        {#if dip?.kind === 'dns'}
+          <ul class="dest-ips">
+            {#each dip.hosts as h}<li><span class="mono">{h.host}</span>: {#if h.ips.length}<span class="mono">{h.ips.join(', ')}</span>{:else}did not resolve{/if}</li>{/each}
+          </ul>
+          <p class="small">Addresses the monitor looked up right after the call ran. The agent made its own lookup, so with a CDN it may have reached another address of the same host.</p>
+        {:else if dip}
+          <p class="small">{dip.title}.</p>
+        {/if}
       {/if}
     </div>
   {/if}
