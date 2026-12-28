@@ -1,7 +1,8 @@
 <!-- Copyright (c) 2026 Andrej Kaločanj Mohači
      SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  import { get, fmtMs, fmtTokens, fmtTime, ago, isLLM, toolCallsOf, shownStatus, editsFiles } from '../lib/api.js';
+  import { untrack } from 'svelte';
+  import { get, getChanged, fmtMs, fmtTokens, fmtTime, ago, isLLM, toolCallsOf, shownStatus, editsFiles } from '../lib/api.js';
   import Diff from '../lib/Diff.svelte';
   import StatusBadge from '../lib/StatusBadge.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -42,18 +43,28 @@
       return;
     }
     let stop = false;
+    // Asked again every few seconds; the server answers 304 while nothing
+    // in the trace changed, so a long task is not sent and drawn again.
+    let tag = '';
     const load = async () => {
       try {
-        const d = await get('traces/' + encodeURIComponent(id));
+        const r = await getChanged('traces/' + encodeURIComponent(id), tag);
         if (!stop) {
-          detail = d;
+          if (r) {
+            detail = r.data;
+            tag = r.tag;
+          }
           detailError = '';
         }
       } catch (e) {
         if (!stop) detailError = e.message;
       }
     };
-    if (detail?.trace_id !== id) detail = null;
+    // untrack: reading detail here would make every load start this effect,
+    // and so the next load, again at once, in a loop.
+    untrack(() => {
+      if (detail?.trace_id !== id) detail = null;
+    });
     load();
     // Tool calls are linked to their LLM call a moment after they finish.
     const t = setInterval(load, 3000);
@@ -71,15 +82,17 @@
   let editKey = $derived(current + '|' + editSpans.map((s) => s.span_id + (s.has_content ? '+' : '') + s.status + (s.attrs?.approval ?? '')).join(','));
   let changes = $state(null);
   let changesError = $state('');
+  // Only editKey is tracked: editSpans is a new array every time the trace
+  // is loaded, and diffing every change of a long task is expensive.
   $effect(() => {
     const key = editKey;
-    const id = current;
-    if (!editSpans.length) {
+    const [id, n] = untrack(() => [current, editSpans.length]);
+    if (!n) {
       changes = null;
       return;
     }
     get('traces/' + encodeURIComponent(id) + '/changes')
-      .then((c) => key === editKey && ((changes = c), (changesError = '')))
+      .then((c) => key === untrack(() => editKey) && ((changes = c), (changesError = '')))
       .catch((e) => (changesError = e.message));
   });
   const openSpan = (id) => (selected = detail?.spans.find((s) => s.span_id === id) ?? selected);

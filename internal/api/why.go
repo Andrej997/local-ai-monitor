@@ -217,6 +217,9 @@ type Changes struct {
 }
 
 func (s *Server) traceChanges(w http.ResponseWriter, r *http.Request) {
+	if s.notModified(w, r, "c", r.PathValue("id")) {
+		return
+	}
 	rows, err := s.Store.Trace(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

@@ -52,6 +52,20 @@ export async function get(path, params = {}) {
   return res.json();
 }
 
+// getChanged is get for a response the server tags with an ETag: given the
+// tag of the copy the caller has, it returns null when nothing changed, or
+// { data, tag } with the new copy.
+export async function getChanged(path, tag = '') {
+  const url = new URL('/api/v1/' + path, location.origin);
+  const res = await fetch(url, { headers: tag ? { 'If-None-Match': tag } : {}, cache: 'no-store' });
+  if (res.status === 304) return null;
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `${res.status} ${res.statusText}`);
+  }
+  return { data: await res.json(), tag: res.headers.get('ETag') || '' };
+}
+
 // stream calls onSpan for each new request, onUpdate when a request it
 // already sent changed (a tool call completed, its destination was
 // resolved), and onState('open' | 'reconnecting'). It returns a function

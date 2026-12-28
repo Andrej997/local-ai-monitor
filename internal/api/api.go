@@ -438,6 +438,9 @@ func (s *Server) traces(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) trace(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.notModified(w, r, "t", id) {
+		return
+	}
 	rows, err := s.Store.Trace(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -452,6 +455,25 @@ func (s *Server) trace(w http.ResponseWriter, r *http.Request) {
 		spans = append(spans, ToSpan(row))
 	}
 	writeJSON(w, map[string]any{"trace_id": id, "spans": spans})
+}
+
+// notModified answers 304 when the client already has the current version
+// of a trace, so the Paths screen, which asks again every few seconds, costs
+// one small query while nothing changes. kind keeps the tags of different
+// responses about the same trace apart.
+func (s *Server) notModified(w http.ResponseWriter, r *http.Request, kind, traceID string) bool {
+	v, err := s.Store.TraceVersion(r.Context(), traceID)
+	if err != nil || v == "0-0-0" {
+		return false
+	}
+	tag := `"` + kind + "-" + v + `"`
+	w.Header().Set("ETag", tag)
+	w.Header().Set("Cache-Control", "no-cache")
+	if r.Header.Get("If-None-Match") == tag {
+		w.WriteHeader(http.StatusNotModified)
+		return true
+	}
+	return false
 }
 
 // ---- stats ----

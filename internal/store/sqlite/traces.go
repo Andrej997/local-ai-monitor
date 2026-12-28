@@ -6,6 +6,7 @@ package sqlite
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -90,6 +91,18 @@ func (s *Store) Trace(ctx context.Context, traceID string) ([]Row, error) {
 	return s.scan(ctx, `SELECT id, `+selectCols+` FROM spans
 		WHERE tenant_id = ? AND trace_id = ? ORDER BY start_ns, id LIMIT 5000`,
 		event.DefaultTenant, traceID)
+}
+
+// TraceVersion changes whenever a request of the trace is added or
+// updated: new rows raise the count and the highest id, updates raise rev.
+func (s *Store) TraceVersion(ctx context.Context, traceID string) (string, error) {
+	var n, rev, id int64
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(rev), 0), COALESCE(MAX(id), 0) FROM spans
+		WHERE tenant_id = ? AND trace_id = ?`, event.DefaultTenant, traceID).Scan(&n, &rev, &id)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d-%d-%d", n, rev, id), nil
 }
 
 // ---- correlation support ----
