@@ -316,7 +316,7 @@ func (s *Session) await(ctx context.Context, m *message, pend *pending) (bool, [
 		outcome = s.cfg.Approver.Ask(ctx, req)
 	}
 	pend.approval, pend.waited = outcome, time.Since(pend.start)
-	if outcome == approval.Approved {
+	if approval.Allowed(outcome) {
 		return true, nil
 	}
 	why := approval.Message(outcome, pend.decision.Rule, timeout)

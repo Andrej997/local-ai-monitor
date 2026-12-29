@@ -294,7 +294,7 @@ func (p *Proxy) call(w http.ResponseWriter, r *http.Request, prov *provider, pat
 		}
 		sp.Attrs["approval"] = string(outcome)
 		sp.Attrs["approval_wait_ms"] = strconv.FormatInt(time.Since(start).Milliseconds(), 10)
-		if outcome != approval.Approved {
+		if !approval.Allowed(outcome) {
 			if outcome == approval.Canceled {
 				sp.Status, sp.Error, sp.Duration = event.StatusBlocked, approval.Message(outcome, d.Rule, timeout), time.Since(start)
 				p.cfg.Sink.Emit(sp, true)

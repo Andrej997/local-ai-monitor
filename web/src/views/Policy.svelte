@@ -4,6 +4,7 @@
   import { get, post, fmtCount, ago, fmtTime, targetOf } from '../lib/api.js';
   import Icon from '../lib/Icon.svelte';
   import SpanDetail from '../lib/SpanDetail.svelte';
+  import Grants from '../lib/Grants.svelte';
 
   let p = $state(null);
   let error = $state('');
@@ -227,6 +228,8 @@
   <p class="hint">
     Rules are checked top to bottom; the first match wins. Edit <code>{p.path}</code>: changes apply within a second.
   </p>
+
+  <Grants />
 
   <section class="card sim">
     <div class="card-head"><h3>Try changes on recorded calls</h3></div>

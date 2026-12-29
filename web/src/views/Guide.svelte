@@ -48,6 +48,8 @@
     ['monitor policy test …', 'Ask what the policy would do with one call.', 'monitor policy test --server claude-code --tool Bash --args \'{"command":"rm -rf x"}\''],
     ['monitor policy simulate', 'Replay the recorded calls of the last days through the policy (or a draft with --policy) and list what it would change.'],
     ['monitor tail -f', 'Watch requests in the terminal.'],
+    ['monitor approve', 'List the calls waiting for approval; approve ID or deny ID answers one. --session, --for 1h or --path DIR also remember it.', 'monitor approve 3f2a9c --for 1h'],
+    ['monitor grant list', 'Remembered approvals; grant revoke ID ends one, grant add --from-span ID --for 1h makes one from a recorded call.'],
     ['monitor prune --older-than 7d', 'Delete old requests now.'],
     ['monitor redact "some text"', 'Show how a text would be stored after redaction. --list shows the language packs, --show en prints one as a template.'],
     ['monitor version', 'Show the version.'],
@@ -147,6 +149,12 @@ eval "$(monitor env)"       # LLM calls from agents started in this shell</pre>
       <p class="muted">
         A call held by an <code>ask</code> rule appears at the top of every screen with <strong>Allow once</strong> and
         <strong>Deny</strong>, and a countdown. No answer in time means deny.
+      </p>
+      <p class="muted">
+        To stop being asked about the same call, choose <strong>Allow for this session</strong> or <strong>Allow for</strong>
+        a few hours, optionally only under one folder; a call that asked in Claude Code has <strong>Don't ask again…</strong>
+        in its details. Such a remembered approval covers the same rule and tool, lasts at most 24 hours, never overrides a
+        deny, and cannot cover the self-protection. The Policy screen lists them and revokes them.
       </p>
     </section>
 

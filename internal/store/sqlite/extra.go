@@ -36,7 +36,7 @@ func (s *Store) Content(ctx context.Context, spanID string) (*event.Content, err
 const pruneBatch = 5000
 
 // Prune deletes spans, captured content and settled approvals that started
-// before t. It returns the number of spans deleted.
+// before t, and grants that expired before t. It returns the number of spans deleted.
 func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
 	ns := before.UnixNano()
 	var total int64
@@ -47,6 +47,7 @@ func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
 		{`DELETE FROM spans WHERE id IN (SELECT id FROM spans WHERE start_ns < ? LIMIT ` + strconv.Itoa(pruneBatch) + `)`, true},
 		{`DELETE FROM span_content WHERE span_id IN (SELECT span_id FROM span_content WHERE start_ns < ? LIMIT ` + strconv.Itoa(pruneBatch) + `)`, false},
 		{`DELETE FROM approvals WHERE id IN (SELECT id FROM approvals WHERE created_ns < ? AND state != 'pending' LIMIT ` + strconv.Itoa(pruneBatch) + `)`, false},
+		{`DELETE FROM grants WHERE id IN (SELECT id FROM grants WHERE expires_ns < ? LIMIT ` + strconv.Itoa(pruneBatch) + `)`, false},
 	} {
 		for {
 			res, err := s.db.ExecContext(ctx, q.sql, ns)

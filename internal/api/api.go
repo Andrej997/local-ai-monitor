@@ -15,7 +15,6 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Andrej997/local-ai-monitor/internal/approval"
 	"github.com/Andrej997/local-ai-monitor/internal/event"
 	"github.com/Andrej997/local-ai-monitor/internal/policy"
 	"github.com/Andrej997/local-ai-monitor/internal/simulate"
@@ -151,6 +151,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/traces/{id}/changes", s.guard(ext.ActionReadContent, s.needStore(s.traceChanges)))
 	mux.HandleFunc("GET /api/v1/approvals", s.guard(ext.ActionReadApprovals, s.needStore(s.approvals)))
 	mux.HandleFunc("POST /api/v1/approvals/{id}", s.guard(ext.ActionDecideApproval, s.needStore(s.decide)))
+	mux.HandleFunc("GET /api/v1/grants", s.guard(ext.ActionReadApprovals, s.needStore(s.grants)))
+	mux.HandleFunc("POST /api/v1/grants", s.guard(ext.ActionDecideApproval, s.needStore(s.grantFromSpan)))
+	mux.HandleFunc("POST /api/v1/grants/{id}/revoke", s.guard(ext.ActionDecideApproval, s.needStore(s.revokeGrant)))
 	return mux
 }
 
@@ -882,23 +885,14 @@ func (s *Server) approvals(w http.ResponseWriter, r *http.Request) {
 
 // decide records the developer's decision on a pending call.
 func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
-	tok := r.Header.Get("X-Monitor-Token")
-	if s.Token == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(s.Token)) != 1 {
-		writeError(w, http.StatusForbidden, "missing or wrong X-Monitor-Token (reload the web UI)")
-		return
-	}
-	if r.Header.Get("Origin") == "" {
-		writeError(w, http.StatusForbidden, "decisions are made in the web UI")
-		return
-	}
-	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
-		writeError(w, http.StatusUnsupportedMediaType, "expected application/json")
+	if !s.changeAllowed(w, r) {
 		return
 	}
 	var body struct {
-		Decision string `json:"decision"`
+		Decision string    `json:"decision"`
+		Remember *remember `json:"remember"` // with "approve": also remember it
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
@@ -909,6 +903,36 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	who := PrincipalFrom(r.Context())
+
+	// A grant is checked in full before the decision, so that a bad scope
+	// does not leave an approval behind without the grant that was asked for.
+	var grant *sqlite.Grant
+	if body.Remember != nil {
+		if state != sqlite.ApprovalApproved {
+			writeError(w, http.StatusBadRequest, "only an approval can be remembered")
+			return
+		}
+		sc, err := body.Remember.scope()
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		a, err := s.Store.Approval(r.Context(), id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if a == nil {
+			writeError(w, http.StatusNotFound, "no such approval request")
+			return
+		}
+		grant, err = approval.NewGrant(approval.GrantFor{Kind: a.Kind, Server: a.Server, Tool: a.Tool, Resource: a.Resource,
+			Provider: a.Provider, Model: a.Model, Rule: a.Rule, SessionID: a.SessionID}, sc, who.Name, "web", s.now())
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	ok, err := s.Store.SettleApprovalBy(r.Context(), id, state, who.Name, s.now())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -925,6 +949,13 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Logf != nil {
 		s.Logf("approval %s: %s in the web UI by %s", id, state, who.Name)
+	}
+	if grant != nil {
+		if err := s.Store.CreateGrant(r.Context(), grant); err != nil {
+			writeError(w, http.StatusInternalServerError, "the call was approved, but remembering it failed: "+err.Error())
+			return
+		}
+		s.auditGrant(r, grant, "created")
 	}
 	if s.Audit != nil {
 		data := map[string]string{"id": id, "decision": state, "principal_name": who.Name}

@@ -448,8 +448,12 @@ table.grid { width: 100%; border-collapse: collapse; }
 }
 .ap-bar { margin: 10px 0 0 22px; height: 3px; background: var(--hairline); border-radius: 2px; overflow: hidden; }
 .ap-bar span { display: block; height: 100%; background: var(--ink-2); transition: width 0.25s linear; }
-.ap-actions { display: flex; gap: 8px; flex: none; align-items: center; }
-.ap-actions button { height: 32px; padding: 0 14px; }
+.ap-actions { display: flex; flex-direction: column; gap: 8px; flex: none; align-items: flex-end; max-width: 340px; }
+.ap-buttons { display: flex; gap: 8px; }
+.ap-actions .remember { justify-content: flex-end; }
+.ap-actions .remember button, .ap-actions .remember select { height: 28px; padding: 0 10px; font-size: 12px; }
+.ap-actions .small { font-size: 12px; margin: 0; }
+.ap-buttons button { height: 32px; padding: 0 14px; }
 .ap-actions .allow { background: var(--ink); color: var(--surface); border-color: var(--ink); }
 .ap-actions .allow:hover { background: var(--blue); color: var(--black); border-color: var(--blue); }
 .ap-actions button:disabled { opacity: 0.5; cursor: default; }

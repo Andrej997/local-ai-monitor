@@ -26,7 +26,7 @@ It is a single Go binary with a local web UI. No account, no cloud, no telemetry
 - **Stops secrets from leaving:** a rule with `contains_secret` asks or blocks when an API key, token, private key or password is about to go out in a tool call, such as a `curl` command or a web request. Dry-run mode to see what would be blocked. Changes apply within a second; an invalid policy blocks everything (fail-closed).
 - **Read a secret, then send it out:** the monitor notes when a session reads credentials (`.env`, `~/.ssh`, `~/.aws`, `printenv`, a key in a tool result) and which calls send data off the machine, and to where. A rule can ask before anything leaves a session that read secrets, or allow web requests only to the hosts you list. Secrets on their way to a model are recorded too, and can be blocked or masked.
 - **Sequences, loops and budgets:** rules over what a session did before the current call: a download followed by running the script, the same failing call retried again and again, too many calls a minute, or more tokens today than you allow.
-- **Approve risky calls:** `ask` rules hold a call until you click Allow or Deny in the web UI, with a desktop notification.
+- **Approve risky calls:** `ask` rules hold a call until you click Allow or Deny in the web UI, with a desktop notification. Approve from the terminal too, and remember an approval for a session, a few hours or one folder, so the same call does not ask again.
 - **Flags prompt injection:** tool results (web pages, files, e-mails) are scanned for text written to steer the model: "ignore previous instructions", "do not tell the user", hidden Unicode, instructions in HTML comments or base64. The call is marked, the model gets a warning, and an `after_injection` rule can ask before what comes next.
 - **Rules from real calls:** open a call and get the YAML of a rule that matches it, with how many recorded calls it would have caught. Replay the recorded calls through a draft policy before you enforce it, in the UI or with `monitor policy simulate`.
 - **Guards itself:** a built-in rule asks before an agent edits the policy, removes the Claude Code hook, stops the service or calls the monitor's local API.
@@ -110,7 +110,7 @@ Everything is undone with `monitor hook uninstall` and `monitor uninstall`.
 
 ## Contents
 
-- [Policy](#policy) · [Secrets leaving the machine](#secrets-leaving-the-machine) · [Ask before running](#ask-before-running) · [Try rules on recorded calls](#try-rules-on-recorded-calls) · [Prompt injection](#prompt-injection) · [Self-protection](#self-protection)
+- [Policy](#policy) · [Secrets leaving the machine](#secrets-leaving-the-machine) · [Ask before running](#ask-before-running) · [Remember an approval](#remember-an-approval) · [Try rules on recorded calls](#try-rules-on-recorded-calls) · [Prompt injection](#prompt-injection) · [Self-protection](#self-protection)
 - [Claude Code hook](#every-claude-code-tool-call-hook)
 - [MCP servers from config files](#mcp-servers-from-config-files-claude-desktop-cursor-claude-code) · [by hand](#use-with-an-mcp-client-by-hand)
 - [LLM calls and request paths](#llm-calls-and-request-paths)
@@ -252,6 +252,16 @@ Some risks show only in the order of calls. A rule with `after:` applies only wh
 - In `dry-run` mode an ask rule is only recorded.
 - Limitation: ask protects against an agent's mistakes, not against an agent that sets out to get around it. An agent with a shell runs as your user and could edit the policy or call the local API itself (the [self-protection](#self-protection) catches the plain attempts). The decision endpoint needs a per-process token, a JSON body and a local `Origin`, which stops web pages, not local programs.
 
+### Remember an approval
+
+When the same call asks again and again, remember the approval for a while instead of clicking each time:
+
+- **In the web UI:** a call waiting for approval offers **Allow for this session** and **Allow for** 15 min, 1 hour or 8 hours, optionally **only under** the folder of the paths in its arguments. A call that asked in Claude Code's own prompt has **Don't ask again…** in its details.
+- **In the terminal:** `monitor approve` lists the calls waiting in the web UI; `monitor approve ID --session` (or `--for 1h`, `--path DIR`) allows one and remembers it, `monitor deny ID` denies it. `monitor grant add --from-span SPAN_ID --for 1h` remembers a recorded call.
+- **What it covers:** the same ask rule and the same server and tool (or provider and model), in the same session or in all of them. With a folder, every path in the arguments must be under it; a call whose arguments carry a command (`Bash`) never matches a folder.
+- **Limits:** a remembered approval lasts at most 24 hours; for longer, write an `allow` rule. It never overrides a `deny`, and the [self-protection](#self-protection) cannot be remembered.
+- The Policy screen lists them with their scope, end and how often they were used, and revokes them; so does `monitor grant list` / `monitor grant revoke ID`. A call that went through this way is marked *remembered approval*.
+
 ### Try rules on recorded calls
 
 - **From a call:** open a call in the web UI and choose *Create a rule from this call*. Pick deny, ask or allow, how wide the match is (this tool, any server's tool of that name, the whole server; for LLM calls the model or the provider) and, with `capture.tools` on, a condition on one argument. You get the YAML to paste into the policy, and how many calls of the last 7 days it would have decided.
@@ -285,6 +295,7 @@ A built-in rule, `monitor-self-protection`, asks before a tool call that would c
 
 - writing to `~/.monitor` (policy, settings, database), the monitor binary, the MCP client configs, Claude Code's settings (`~/.claude/settings.json`, and any project's `.claude/settings.json` or `settings.local.json`, where hooks can be turned off), or the service file;
 - `monitor hook uninstall`, `monitor uninstall`, `monitor service uninstall`, stopping the service with `launchctl` or `systemctl`, killing the monitor;
+- `monitor approve` and `monitor grant add`, which would approve calls on your behalf;
 - any request to the local API (`http://127.0.0.1:<port>/api/v1/…`).
 
 Reading these files is fine (`Read`, `cat`, MCP `read_*` tools). It runs before the policy file and ahead of extensions, in `dry-run` mode too, because a policy the agent can rewrite protects nothing. `self_protection: false` in `config.yaml` turns it off. It catches mistakes and plain attempts, not an agent that works around it on purpose (an obfuscated command, a script written elsewhere and run).
@@ -538,7 +549,7 @@ llm_proxy:
 - **Fail closed.** A policy file that is invalid at start blocks every call with a message saying what is wrong; an invalid edit later keeps the previous rules. A policy extension that panics, times out (2 s) or returns an unknown action denies. Every block is recorded, even when ordinary spans are dropped under load.
 - A tool is hidden from `tools/list` only if *every* call to it would be blocked, whatever the arguments. A JSON-RPC batch with one blocked call is refused whole.
 - `path_under` cleans `..`, ignores case on macOS and Windows, and treats relative paths as suspicious (deny rules apply, allow rules do not). It does not resolve symlinks: only the server could.
-- **`ask`** holds the call in the process that has it and records the request in the shared database; `serve` shows it and writes the decision. No answer in time, `serve` not running (heartbeat older than 10 s) or no database means **deny**. Arguments shown for approval are redacted and deleted once decided. `ask` protects against an agent's mistakes, not against an agent that sets out to get around it: an agent with a shell runs as the same user.
+- **`ask`** holds the call in the process that has it and records the request in the shared database; `serve` shows it and writes the decision. No answer in time, `serve` not running (heartbeat older than 10 s) or no database means **deny**. A remembered approval (table `grants`) is checked first, by the process that holds the call, so it needs no `serve`. Arguments shown for approval are redacted and deleted once decided. `ask` protects against an agent's mistakes, not against an agent that sets out to get around it: an agent with a shell runs as the same user.
 - The Claude Code hook never answers `allow`, because that would skip Claude Code's own permission prompts; silence means the normal flow. A broken policy gets an explicit `deny`, since any other hook failure lets the call through.
 
 ### Recording
@@ -560,7 +571,6 @@ llm_proxy:
 - Subagents (Claude Code `Task`) start their own conversation, so they show up as separate request paths.
 - A stdio server that is wrapped *and* seen by the hook is recorded twice. If the hook process crashes, the call goes through.
 - Special categories are found by vocabulary: paraphrase is missed, names are not recognized. The same goes for prompt injection phrases.
-- Remembered approvals ("allow for this session") and approving from the terminal are left out on purpose for now, so every approval is a deliberate click.
 
 ## Extending
 
@@ -598,7 +608,7 @@ internal/policy/        rules, conditions, hot reload, built-in self-protection
 internal/simulate/      replays recorded calls through a policy or a new rule
 internal/inject/        prompt-injection signals in tool results
 internal/hook/          Claude Code PreToolUse/PostToolUse hook
-internal/approval/      action "ask": held calls, decisions, heartbeat, notifications
+internal/approval/      action "ask": held calls, decisions, remembered approvals (grants), heartbeat, notifications
 internal/content/       content capture (redaction + size limit), off by default
 internal/redact/        secret and personal-data redaction (checksums, special categories)
 internal/otlp/          OTLP/HTTP JSON exporter

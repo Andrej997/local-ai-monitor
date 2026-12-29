@@ -275,3 +275,15 @@ func lookupArg(args map[string]any, path string) (string, bool) {
 	}
 	return string(b), true
 }
+
+// PathUnder reports whether p is an absolute path equal to or inside base,
+// with the same rules as the path_under condition (".." cleaned, case
+// ignored on macOS and Windows, file:// URLs read as paths). base must be
+// absolute; relative or unreadable paths are never under it.
+func PathUnder(p, base string) bool {
+	if !filepath.IsAbs(base) {
+		return false
+	}
+	under, known := pathUnder(p, filepath.Clean(base))
+	return known && under
+}

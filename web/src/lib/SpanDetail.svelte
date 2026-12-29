@@ -7,7 +7,8 @@
   import RuleBuilder from './RuleBuilder.svelte';
   import Why from './Why.svelte';
   import Diff from './Diff.svelte';
-  import { fmtMs, fmtTokens, get, isLLM, pretty, toolCallsOf, shownStatus, redactionsOf, infoOf, editsFiles, destIPOf } from './api.js';
+  import Remember from './Remember.svelte';
+  import { fmtMs, fmtTokens, get, post, PROTECT_RULE, isLLM, pretty, toolCallsOf, shownStatus, redactionsOf, infoOf, editsFiles, destIPOf } from './api.js';
 
   // inPath: the drawer is opened from the request path view, so no link back to it.
   // onselect(span): open another call in this drawer (from "Why this call").
@@ -33,7 +34,7 @@
   });
 
   // Attributes shown in their own form, or not useful to read raw.
-  const special = new Set(['tool_calls', 'tool_results', 'stop_reason', 'user_agent', 'approval', 'approval_wait_ms', 'source', 'injection', 'injection_match', 'injection_warned', 'taint', 'taint_source', 'dest', 'secrets', 'secrets_masked', 'ran', 'steps', 'dest_ip', 'dest_ip_via', 'dest_ip_dns']);
+  const special = new Set(['tool_calls', 'tool_results', 'stop_reason', 'user_agent', 'approval', 'approval_wait_ms', 'source', 'injection', 'injection_match', 'injection_warned', 'taint', 'taint_source', 'dest', 'secrets', 'secrets_masked', 'ran', 'steps', 'dest_ip', 'dest_ip_via', 'dest_ip_dns', 'grant']);
 
   // Data flow (internal/policy/flow.go): secrets read or sent, and where a call sends data.
   let dests = $derived((span.attrs?.dest ?? '').split(',').filter(Boolean));
@@ -99,6 +100,30 @@
   let redactedTotal = $derived(redactions.reduce((n, [, c]) => n + c, 0));
 
   let approval = $derived(span.attrs?.approval);
+
+  // "Don't ask again": remember the approval of a call under an ask rule.
+  let canRemember = $derived(span.policy_action === 'ask' && !!span.policy_rule && span.policy_rule !== PROTECT_RULE && approval !== 'granted');
+  let remembering = $state(false);
+  let rememberBusy = $state(false);
+  let remembered = $state(null); // the grant made here
+  let rememberError = $state('');
+  $effect(() => {
+    span.span_id;
+    remembering = false;
+    remembered = null;
+    rememberError = '';
+  });
+  async function remember(scope) {
+    rememberBusy = true;
+    rememberError = '';
+    try {
+      remembered = await post('grants', { span_id: span.span_id, ...scope });
+    } catch (e) {
+      rememberError = e.message;
+    } finally {
+      rememberBusy = false;
+    }
+  }
   let waited = $derived(fmtMs(Number(span.attrs?.approval_wait_ms ?? 0)));
 
   let llm = $derived(isLLM(span));
@@ -166,6 +191,12 @@
   {:else if approval === 'approved'}
     <p class="explain asked">
       <strong>{rule}</strong> asked for approval; you allowed it after {waited}.
+    </p>
+  {:else if approval === 'granted'}
+    <p class="explain asked">
+      <strong>{rule}</strong> asks for approval, but you had already allowed calls like this one
+      (a remembered approval{#if span.attrs?.grant}, <span class="mono">{span.attrs.grant}</span>{/if}), so it went through
+      without asking. The Policy screen lists remembered approvals and can revoke them.
     </p>
   {:else if approval}
     <p class="explain blocked">
@@ -267,6 +298,22 @@
       <dd class:mono={mono.has(k)}>{v}</dd>
     {/each}
   </dl>
+
+  {#if canRemember}
+    {#if remembered}
+      <p class="explain asked">
+        Remembered until {new Date(remembered.expires).toLocaleString()}{remembered.session ? ', in this session only' : ', in every session'}{#if remembered.path}, only under <span class="mono">{remembered.path}</span>{/if}.
+        Calls like this one under <strong>{span.policy_rule}</strong> go through without asking. Revoke it on the Policy screen.
+      </p>
+    {:else if remembering}
+      <h3 class="sub-h">Don't ask again</h3>
+      <p class="muted">Calls to <span class="mono">{span.tool || span.resource || span.model}</span> under <strong>{span.policy_rule}</strong> will go through without asking. At most 24 hours; for longer, add an allow rule to the policy.</p>
+      <Remember session={!!span.session} args={llm ? null : content?.input} busy={rememberBusy} label="Don't ask" onpick={remember} />
+      {#if rememberError}<p class="explain blocked">{rememberError}</p>{/if}
+    {:else}
+      <p><button onclick={() => (remembering = true)}>Don't ask again…</button></p>
+    {/if}
+  {/if}
 
   {#if canBuild(span)}
     {#if building}

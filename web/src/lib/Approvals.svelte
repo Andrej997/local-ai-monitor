@@ -2,7 +2,8 @@
      SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import Icon from './Icon.svelte';
-  import { get, post, pretty } from './api.js';
+  import Remember from './Remember.svelte';
+  import { get, post, pretty, PROTECT_RULE } from './api.js';
 
   // Calls held by an "ask" rule. Shown on every view, above the content,
   // until they are decided or expire.
@@ -39,11 +40,12 @@
     document.title = pending.length ? `(${pending.length}) ${base}` : base;
   });
 
-  async function decide(a, decision) {
+  // remember: {session, for, path} to also remember the approval (a grant).
+  async function decide(a, decision, remember = null) {
     busy = { ...busy, [a.id]: decision };
     try {
-      await post('approvals/' + encodeURIComponent(a.id), { decision });
-      done = { ...done, [a.id]: decision };
+      await post('approvals/' + encodeURIComponent(a.id), remember ? { decision, remember } : { decision });
+      done = { ...done, [a.id]: remember ? 'remember' : decision };
     } catch (e) {
       error = e.message;
     } finally {
@@ -100,10 +102,18 @@
         </div>
         <div class="ap-actions">
           {#if done[a.id]}
-            <span class="badge"><Icon kind={done[a.id] === 'approve' ? 'ok' : 'blocked'} />{done[a.id] === 'approve' ? 'Allowed' : 'Denied'}</span>
+            <span class="badge"><Icon kind={done[a.id] === 'deny' ? 'blocked' : 'ok'} />{{ approve: 'Allowed', remember: 'Allowed and remembered', deny: 'Denied' }[done[a.id]]}</span>
           {:else}
-            <button class="deny" disabled={!!busy[a.id]} onclick={() => decide(a, 'deny')}>Deny</button>
-            <button class="allow" disabled={!!busy[a.id]} onclick={() => decide(a, 'approve')}>Allow once</button>
+            <div class="ap-buttons">
+              <button class="deny" disabled={!!busy[a.id]} onclick={() => decide(a, 'deny')}>Deny</button>
+              <button class="allow" disabled={!!busy[a.id]} onclick={() => decide(a, 'approve')}>Allow once</button>
+            </div>
+            {#if a.rule && a.rule !== PROTECT_RULE}
+              <Remember session={!!a.session} args={a.kind === 'llm' ? null : a.args} busy={!!busy[a.id]}
+                onpick={(scope) => decide(a, 'approve', scope)} />
+            {:else if a.rule === PROTECT_RULE}
+              <p class="muted small">Self-protection is approved one call at a time.</p>
+            {/if}
           {/if}
         </div>
       </article>

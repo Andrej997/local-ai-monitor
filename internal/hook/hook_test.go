@@ -184,3 +184,38 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+func TestRememberedApproval(t *testing.T) {
+	h, st := setup(t, pol)
+	h.Approver = &approval.Store{St: st, Wait: time.Second}
+	ctx := context.Background()
+	mail := in("mcp__claude_ai_Gmail__send_message", `{"to":"x"}`, "toolu_g1")
+	if out := h.Pre(ctx, mail); out == nil || out.HookSpecificOutput.PermissionDecision != "ask" {
+		t.Fatalf("before the grant: %+v", out)
+	}
+	g, err := approval.NewGrant(approval.GrantFor{Kind: "tool", Server: "claude_ai_Gmail", Tool: "send_message",
+		Rule: "confirm-mail", SessionID: mail.SessionID}, approval.Scope{Session: true}, "ana", "web", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateGrant(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	mail.ToolUseID = "toolu_g2"
+	if out := h.Pre(ctx, mail); out != nil {
+		t.Fatalf("with a grant the hook must stay silent (never allow): %+v", out)
+	}
+	sp, _ := st.Span(ctx, SpanID("toolu_g2"))
+	if sp == nil || sp.Attrs["approval"] != "granted" || sp.Attrs["grant"] != g.ID {
+		t.Fatalf("span: %+v", sp)
+	}
+	other := in("mcp__claude_ai_Gmail__send_message", `{"to":"x"}`, "toolu_g3")
+	other.SessionID = "another-session"
+	if out := h.Pre(ctx, other); out == nil || out.HookSpecificOutput.PermissionDecision != "ask" {
+		t.Fatalf("grant leaked to another session: %+v", out)
+	}
+	// A grant never turns a deny into an allow.
+	if out := h.Pre(ctx, in("Bash", `{"command":"rm -rf /tmp/x"}`, "toolu_g4")); out == nil || out.HookSpecificOutput.PermissionDecision != "deny" {
+		t.Fatalf("deny: %+v", out)
+	}
+}

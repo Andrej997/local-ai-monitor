@@ -102,6 +102,9 @@ var (
 		`|\blaunchctl\s+(?:unload|bootout|remove|disable|kill)\b[^\n;|&]*local-ai-monitor` +
 		`|\bsystemctl\s+--user\s+(?:stop|disable|mask|kill)\b[^\n;|&]*local-ai-monitor` +
 		`|\b(?:pkill|killall)\b[^\n;|&]*\bmonitor\b`)
+	// Commands that approve calls on the developer's behalf. Denying,
+	// listing and revoking only take permissions away.
+	approveCmd = regexp.MustCompile(`(?i)\bmonitor\s+(?:approve|grant\s+add)\b`)
 	// Shell words that write, move or delete; a command that names a
 	// protected path without one of them only reads it.
 	shellWrite = regexp.MustCompile(`>|\b(?:tee|rm|mv|cp|ln|chmod|chown|chflags|truncate|dd|install|touch|unlink|rsync|sqlite3|python3?|node|ruby|perl|sed|awk|jq|echo|printf|vi|vim|nano|ed|emacs|code|open|defaults|plutil|curl|wget|tar|zip|unzip|git|xargs|bash|sh|zsh|eval|source)\b`)
@@ -138,6 +141,9 @@ func (p *Protection) Check(server, tool string, args map[string]any) string {
 			if m := disableCmd.FindString(t); m != "" {
 				return "it would turn the monitor off (" + strings.TrimSpace(m) + ")"
 			}
+			if m := approveCmd.FindString(t); m != "" {
+				return "it would approve calls on the developer's behalf (" + strings.TrimSpace(m) + ")"
+			}
 		}
 	}
 	readOnly := readOnlyBuiltin[tool] || (server != "claude-code" && readOnlyMCP.MatchString(tool))
@@ -145,6 +151,9 @@ func (p *Protection) Check(server, tool string, args map[string]any) string {
 		return ""
 	}
 	for _, t := range texts {
+		if shell {
+			t = dropCopiesOut(p, t)
+		}
 		path := p.protectedPathIn(t)
 		if path == "" {
 			continue
@@ -155,6 +164,51 @@ func (p *Protection) Check(server, tool string, args map[string]any) string {
 		return "it may change the monitor's own files or settings: " + p.tildify(path)
 	}
 	return ""
+}
+
+// shellSegment splits a command at ;, &, |, && , || and newlines.
+var shellSegment = regexp.MustCompile(`&&|\|\||[;&|\n]`)
+
+// dropCopiesOut removes from a shell command the plain `cp` commands that
+// only copy out of protected paths, such as a backup of policy.yaml, so
+// that they alone do not count as a write. A segment is dropped only when
+// it is `cp` with flags and at least two plain arguments, no quotes,
+// variables, substitutions, redirections or -t/--target-directory, and its
+// last argument (the destination) is not protected. Everything else in the
+// command is still checked as before.
+func dropCopiesOut(p *Protection, cmd string) string {
+	segs := shellSegment.Split(cmd, -1)
+	kept := segs[:0]
+	for _, seg := range segs {
+		if !isCopyOut(p, seg) {
+			kept = append(kept, seg)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
+func isCopyOut(p *Protection, seg string) bool {
+	if strings.ContainsAny(seg, "\"'`$<>\\*?[{") {
+		return false
+	}
+	f := strings.Fields(seg)
+	if len(f) < 3 || f[0] != "cp" {
+		return false
+	}
+	var plain []string
+	for _, a := range f[1:] {
+		if strings.HasPrefix(a, "-") {
+			if strings.HasPrefix(a, "--target") || (!strings.HasPrefix(a, "--") && strings.Contains(a, "t")) {
+				return false
+			}
+			continue
+		}
+		plain = append(plain, a)
+	}
+	if len(plain) < 2 {
+		return false
+	}
+	return p.protectedPathIn(plain[len(plain)-1]) == ""
 }
 
 // protectedPathIn returns the protected path a text mentions, or "".

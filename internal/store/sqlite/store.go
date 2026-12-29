@@ -99,6 +99,30 @@ CREATE TABLE IF NOT EXISTS approvals (
 	args_preview TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS approvals_state ON approvals(state, created_ns);
+
+-- Remembered approvals: a call under an ask rule that matches an active
+-- grant goes through without asking (see grants.go).
+CREATE TABLE IF NOT EXISTS grants (
+	id           TEXT    PRIMARY KEY,
+	tenant_id    TEXT    NOT NULL DEFAULT 'default',
+	created_ns   INTEGER NOT NULL,
+	expires_ns   INTEGER NOT NULL,
+	revoked_ns   INTEGER NOT NULL DEFAULT 0,
+	kind         TEXT    NOT NULL DEFAULT '',
+	server       TEXT    NOT NULL DEFAULT '',
+	tool         TEXT    NOT NULL DEFAULT '',
+	resource     TEXT    NOT NULL DEFAULT '',
+	provider     TEXT    NOT NULL DEFAULT '',
+	model        TEXT    NOT NULL DEFAULT '',
+	rule         TEXT    NOT NULL DEFAULT '',
+	session_id   TEXT    NOT NULL DEFAULT '',
+	path         TEXT    NOT NULL DEFAULT '',
+	created_by   TEXT    NOT NULL DEFAULT '',
+	source       TEXT    NOT NULL DEFAULT '',
+	uses         INTEGER NOT NULL DEFAULT 0,
+	last_used_ns INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS grants_active ON grants(rule, expires_ns);
 `
 
 // addedColumns were added after the first schema (M4). Older databases get

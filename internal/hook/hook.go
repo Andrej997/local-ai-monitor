@@ -194,6 +194,11 @@ func (h *Handler) Pre(ctx context.Context, in Input) *Output {
 		h.insert(ctx, sp)
 		return decision("deny", fmt.Sprintf("Blocked by monitor policy: %s. The call was not executed.", d.Reason))
 
+	case d.NeedsApproval() && h.granted(ctx, approval.Request{Kind: "tool", Server: server, Tool: tool, Rule: d.Rule,
+		Client: Client, SessionID: in.SessionID, SpanID: sp.SpanID, Args: args}, sp):
+		h.insert(ctx, sp)
+		return nil // remembered approval; Claude Code's own permission flow still applies
+
 	case d.NeedsApproval() && h.AskIn == config.AskInWeb:
 		start := h.now()
 		out := approval.Unavailable
@@ -203,7 +208,7 @@ func (h *Handler) Pre(ctx context.Context, in Input) *Output {
 		}
 		sp.Attrs["approval"] = string(out)
 		sp.Attrs["approval_wait_ms"] = fmt.Sprint(h.now().Sub(start).Milliseconds())
-		if out != approval.Approved {
+		if !approval.Allowed(out) {
 			timeout := time.Duration(0)
 			if h.Approver != nil {
 				timeout = h.Approver.Timeout()
@@ -231,6 +236,21 @@ func (h *Handler) Pre(ctx context.Context, in Input) *Output {
 	}
 	h.insert(ctx, sp)
 	return nil
+}
+
+// granted checks for a remembered approval and notes it on the span.
+func (h *Handler) granted(ctx context.Context, r approval.Request, sp *event.Span) bool {
+	g, ok := h.Approver.(approval.Granter)
+	if !ok || g == nil {
+		return false
+	}
+	id := g.Grant(ctx, r)
+	if id == "" {
+		return false
+	}
+	sp.Attrs["approval"] = string(approval.Granted)
+	sp.Attrs["grant"] = id
+	return true
 }
 
 func describe(server, tool string, isMCP bool) string {

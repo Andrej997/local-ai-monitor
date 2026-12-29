@@ -202,7 +202,7 @@ func (s *Store) RuleHits(ctx context.Context) (map[string]RuleHit, error) {
 			COALESCE(SUM(policy_action = 'deny' AND status = 'blocked'), 0),
 			COALESCE(SUM(`+wouldBlockSQL+`), 0),
 			COALESCE(SUM(policy_action = 'ask'), 0),
-			COALESCE(SUM(policy_action = 'ask' AND json_extract(attrs, '$.approval') = 'approved'), 0),
+			COALESCE(SUM(policy_action = 'ask' AND json_extract(attrs, '$.approval') IN ('approved', 'granted')), 0),
 			MAX(start_ns)
 		FROM spans WHERE tenant_id = ? AND (policy_action = 'deny' OR (policy_action = 'ask' AND policy_enforced = 1))
 		GROUP BY policy_rule`, event.DefaultTenant)

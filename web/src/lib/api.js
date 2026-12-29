@@ -194,3 +194,63 @@ export function editsFiles(s) {
   if (s.server === 'claude-code') return ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(s.tool);
   return ['write_file', 'edit_file', 'create_file', 'str_replace', 'insert', 'apply_patch'].includes((s.tool || '').toLowerCase());
 }
+
+// ---- remembered approvals (grants) ----
+
+// The self-protection rule cannot be remembered (internal/approval/grant.go).
+export const PROTECT_RULE = 'monitor-self-protection';
+
+// Argument names that hold paths; mirrors isPathKey in internal/approval.
+const pathKeys = new Set(['path', 'paths', 'file', 'files', 'filename', 'dir', 'directory', 'folder', 'source', 'destination', 'target', 'uri', 'src', 'dest', 'cwd', 'root']);
+const codeKeys = new Set(['command', 'cmd', 'script', 'code', 'commands', 'shell']);
+function isPathKey(k) {
+  k = k.toLowerCase();
+  return pathKeys.has(k) || /(path|paths|_file|_dir|_directory)$/.test(k);
+}
+
+// grantFolder suggests the folder for an "only under this folder" grant:
+// the deepest folder that holds every path in the arguments, or '' when the
+// arguments carry a command or no absolute path (the server would not match).
+export function grantFolder(args) {
+  let v = args;
+  if (typeof v === 'string') {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return '';
+    }
+  }
+  const paths = [];
+  let code = false;
+  const walk = (x, key, depth) => {
+    if (depth > 16 || code) return;
+    if (Array.isArray(x)) x.forEach((e) => walk(e, key, depth + 1));
+    else if (x && typeof x === 'object') {
+      for (const [k, e] of Object.entries(x)) {
+        if (codeKeys.has(k.toLowerCase()) && e !== '') code = true;
+        walk(e, k, depth + 1);
+      }
+    } else if (typeof x === 'string' && key && isPathKey(key) && x) {
+      paths.push(x.startsWith('file://') ? decodeURIComponent(x.slice(7)) : x);
+    }
+  };
+  walk(v, '', 0);
+  if (code || !paths.length || paths.some((p) => !p.startsWith('/') || p.includes('[REDACTED'))) return '';
+  // A path to a file: its folder. Common prefix of all, by whole segments.
+  const dirs = paths.map((p) => p.replace(/\/+$/, '').split('/').slice(0, -1));
+  let common = dirs[0];
+  for (const d of dirs.slice(1)) {
+    let i = 0;
+    while (i < common.length && i < d.length && common[i] === d[i]) i++;
+    common = common.slice(0, i);
+  }
+  return common.join('/'); // '' for the root: the server refuses it
+
+}
+
+// Grant durations the UI offers; the server allows 1m to 24h.
+export const GRANT_DURATIONS = [
+  ['15m', '15 min'],
+  ['1h', '1 hour'],
+  ['8h', '8 hours'],
+];

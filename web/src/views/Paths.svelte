@@ -183,7 +183,7 @@
     return { tag: 'MCP', name: s.method, sub: s.server };
   }
 
-  const approvalText = { approved: 'you allowed', denied: 'you denied', expired: 'not answered', unavailable: 'nobody to ask', canceled: 'canceled', asked_in_claude: 'in Claude Code, not run' };
+  const approvalText = { approved: 'you allowed', denied: 'you denied', expired: 'not answered', unavailable: 'nobody to ask', canceled: 'canceled', asked_in_claude: 'in Claude Code, not run', granted: 'remembered approval' };
 
   function rowNote(s) {
     const a = s.attrs?.approval;

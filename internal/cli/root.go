@@ -60,6 +60,11 @@ Usage:
       Show recorded requests.
   monitor policy init | check | test
       Create, validate or try out the policy file.
+  monitor approve [ID] [--session] [--for 1h] [--path DIR] | deny [ID]
+      Answer a call waiting for approval (no ID: list them); the flags also
+      remember the approval as a grant.
+  monitor grant list | add | revoke ID
+      Remembered approvals for ask rules (at most 24h; see "monitor grant").
   monitor prune [--older-than 7d]
       Delete old requests now (default: the configured retention).
   monitor redact [--lang en,sr] [TEXT...] | --list
@@ -125,6 +130,12 @@ func Run(args []string, set ext.Set) int {
 		return runHook(args[1:])
 	case "prune":
 		return runPrune(args[1:])
+	case "grant":
+		return runGrant(args[1:])
+	case "approve":
+		return runDecide(true, args[1:])
+	case "deny":
+		return runDecide(false, args[1:])
 	case "redact":
 		return runRedact(args[1:])
 	case "service":

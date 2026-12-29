@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Package approval implements the policy action "ask": a call is held until
-// the developer approves or denies it in the web UI.
+// the developer approves or denies it in the web UI, unless a remembered
+// approval (a grant, see grant.go) already covers it.
 //
 // The process that holds the call (a `monitor wrap`, or `monitor serve` for
 // LLM and remote MCP calls) writes a pending request to the shared SQLite
@@ -115,6 +116,11 @@ func (s *Store) logf(f string, a ...any) {
 func (s *Store) Ask(ctx context.Context, r Request) Outcome {
 	if s == nil || s.St == nil {
 		return Unavailable
+	}
+	// A remembered approval needs nobody to answer, so it is checked
+	// before asking whether monitor serve runs.
+	if s.Grant(ctx, r) != "" {
+		return Granted
 	}
 	if !s.Local && !ServeRunning(ctx, s.St, s.now()) {
 		return Unavailable

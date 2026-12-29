@@ -261,6 +261,12 @@ func policyTest(args []string) int {
 		verdict = "WOULD-BLOCK (dry-run)"
 	case d.NeedsApproval():
 		verdict = "ASK (waits for approval in the web UI)"
+		if settings.HookAsk == config.AskInClaude {
+			// hook.ask: claude, the default: Claude Code's tools are asked
+			// about in Claude Code; wrapped MCP servers and LLM calls still
+			// wait in the web UI.
+			verdict = "ASK (Claude Code asks in its own prompt; other clients wait for approval in the web UI)"
+		}
 	case d.Action == policy.ActionAsk:
 		verdict = "ALLOW (dry-run; would ask for approval)"
 	}
