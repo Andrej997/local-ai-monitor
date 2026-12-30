@@ -10,6 +10,7 @@
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](LICENSE)
 [![CI](https://github.com/Andrej997/local-ai-monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/Andrej997/local-ai-monitor/actions/workflows/ci.yml)
 [![Go](https://img.shields.io/badge/go-1.26%2B-00ADD8.svg)](go.mod)
+[![M8ven Score](https://m8ven.ai/badge/mcp/andrej997-local-ai-monitor-mjf8c2?v=237a9bdc57a7c8abac9fb3f23deb8ffd)](https://m8ven.ai/mcp/andrej997-local-ai-monitor-mjf8c2?s=readme)
 
 **Website:** [local-ai-monitor.pages.dev](https://local-ai-monitor.pages.dev/)
 
