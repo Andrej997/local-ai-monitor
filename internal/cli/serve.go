@@ -37,6 +37,7 @@ import (
 	"github.com/Andrej997/local-ai-monitor/internal/policy"
 	"github.com/Andrej997/local-ai-monitor/internal/redact"
 	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
+	"github.com/Andrej997/local-ai-monitor/internal/telegram"
 	"github.com/Andrej997/local-ai-monitor/internal/upstream"
 	"github.com/Andrej997/local-ai-monitor/internal/web"
 	"github.com/Andrej997/local-ai-monitor/pkg/ext"
@@ -138,7 +139,9 @@ func runServe(args []string) int {
 		linker := &correlate.Linker{Store: st, Logf: logf}
 		go linker.Run(ctx, time.Second)
 		approver = &approval.Store{St: st, Wait: settings.AskTimeout, Local: true, Logf: logf}
-		host := &approval.Host{St: st, Notify: settings.AskNotify, UIURL: uiURL, Logf: logf}
+		bot := &telegram.Bot{St: st, Path: telegram.Path(), API: os.Getenv("MONITOR_TELEGRAM_API"), Logf: logf}
+		go bot.Run(ctx)
+		host := &approval.Host{St: st, Notify: settings.AskNotify, UIURL: uiURL, Logf: logf, Watchers: []approval.Watcher{bot}}
 		go host.Run(ctx)
 		go runRetention(ctx, st, settings.Retention)
 		if settings.ResolveDestIP {

@@ -65,6 +65,9 @@ Usage:
   monitor approve [ID] [--session] [--for 1h] [--path DIR] | deny [ID]
       Answer a call waiting for approval (no ID: list them); the flags also
       remember the approval as a grant.
+  monitor telegram setup | status | test | off
+      Answer calls that wait for approval from your phone, with a Telegram
+      bot you make (Allow / Allow 1h / Deny buttons; see "monitor telegram").
   monitor grant list | add | revoke ID
       Remembered approvals for ask rules (at most 24h; see "monitor grant").
   monitor prune [--older-than 7d]
@@ -138,6 +141,8 @@ func Run(args []string, set ext.Set) int {
 		return runDecide(true, args[1:])
 	case "deny":
 		return runDecide(false, args[1:])
+	case "telegram":
+		return runTelegram(args[1:])
 	case "redact":
 		return runRedact(args[1:])
 	case "service":

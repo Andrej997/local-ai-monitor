@@ -27,10 +27,14 @@ type Protection struct {
 	// Paths are protected files and folders, absolute. A folder protects
 	// everything under it.
 	Paths []string
+	// Secrets are files that an agent should not even read, such as the
+	// Telegram bot token: any call that names one is asked about.
+	Secrets []string
 	// Home replaces "~" and $HOME in arguments; "" uses os.UserHomeDir.
 	Home string
 
-	cmp []string // Paths as compared: lowercase on a case-insensitive file system
+	cmp    []string // Paths as compared: lowercase on a case-insensitive file system
+	secret []string // Secrets as compared
 }
 
 var protection atomic.Pointer[Protection]
@@ -51,8 +55,16 @@ func (p *Protection) normalized() *Protection {
 	if out.Home == "" {
 		out.Home, _ = os.UserHomeDir()
 	}
+	out.Paths, out.cmp = cleanPaths(p.Paths)
+	out.Secrets, out.secret = cleanPaths(p.Secrets)
+	return out
+}
+
+// cleanPaths keeps the absolute paths, once each, longest first (so the
+// most specific path is named), and returns them as compared too.
+func cleanPaths(in []string) (paths, cmp []string) {
 	seen := map[string]bool{}
-	for _, path := range p.Paths {
+	for _, path := range in {
 		if path == "" || !filepath.IsAbs(path) {
 			continue
 		}
@@ -63,18 +75,17 @@ func (p *Protection) normalized() *Protection {
 		}
 		if !seen[key] {
 			seen[key] = true
-			out.Paths = append(out.Paths, path)
+			paths = append(paths, path)
 		}
 	}
-	// Longest first, so the most specific path is named.
-	sort.Slice(out.Paths, func(i, j int) bool { return len(out.Paths[i]) > len(out.Paths[j]) })
-	for _, path := range out.Paths {
+	sort.Slice(paths, func(i, j int) bool { return len(paths[i]) > len(paths[j]) })
+	for _, path := range paths {
 		if caseInsensitiveFS {
 			path = strings.ToLower(path)
 		}
-		out.cmp = append(out.cmp, path)
+		cmp = append(cmp, path)
 	}
-	return out
+	return paths, cmp
 }
 
 func protect(r Request) (Decision, bool) {
@@ -107,6 +118,9 @@ var (
 	approveCmd = regexp.MustCompile(`(?i)\bmonitor\s+(?:approve|grant\s+add)\b`)
 	// A command that writes learned rules into the policy file.
 	policyWriteCmd = regexp.MustCompile(`(?i)\bmonitor\s+policy\s+suggest\b[^\n;|&]*--write\b`)
+	// Commands that pair a Telegram chat (whoever holds it approves calls)
+	// or disconnect it.
+	telegramCmd = regexp.MustCompile(`(?i)\bmonitor\s+telegram\s+(?:setup|off)\b`)
 	// Shell words that write, move or delete; a command that names a
 	// protected path without one of them only reads it.
 	shellWrite = regexp.MustCompile(`>|\b(?:tee|rm|mv|cp|ln|chmod|chown|chflags|truncate|dd|install|touch|unlink|rsync|sqlite3|python3?|node|ruby|perl|sed|awk|jq|echo|printf|vi|vim|nano|ed|emacs|code|open|defaults|plutil|curl|wget|tar|zip|unzip|git|xargs|bash|sh|zsh|eval|source)\b`)
@@ -149,6 +163,12 @@ func (p *Protection) Check(server, tool string, args map[string]any) string {
 			if m := policyWriteCmd.FindString(t); m != "" {
 				return "it would change the policy (" + strings.TrimSpace(m) + ")"
 			}
+			if m := telegramCmd.FindString(t); m != "" {
+				return "it would change where approvals are answered (" + strings.TrimSpace(m) + ")"
+			}
+		}
+		if path := p.secretIn(t); path != "" {
+			return "it would read a secret of the monitor: " + p.tildify(path)
 		}
 	}
 	readOnly := readOnlyBuiltin[tool] || (server != "claude-code" && readOnlyMCP.MatchString(tool))
@@ -218,16 +238,7 @@ func isCopyOut(p *Protection, seg string) bool {
 
 // protectedPathIn returns the protected path a text mentions, or "".
 func (p *Protection) protectedPathIn(t string) string {
-	norm := t
-	if p.Home != "" {
-		norm = strings.NewReplacer("${HOME}", p.Home, "$HOME", p.Home).Replace(norm)
-		norm = homeTilde.ReplaceAllStringFunc(norm, func(m string) string { return m[:len(m)-2] + p.Home + "/" })
-	}
-	norm = strings.ReplaceAll(norm, "file://", "")
-	cmp := norm
-	if caseInsensitiveFS {
-		cmp = strings.ToLower(cmp)
-	}
+	cmp := p.normText(t)
 	for i, path := range p.cmp {
 		if indexPath(cmp, path) >= 0 {
 			return p.Paths[i]
@@ -237,6 +248,35 @@ func (p *Protection) protectedPathIn(t string) string {
 		return strings.TrimLeft(m, " \t\n/\"'=:")
 	}
 	return ""
+}
+
+// secretIn returns the secret file a text mentions, or "".
+func (p *Protection) secretIn(t string) string {
+	if len(p.secret) == 0 {
+		return ""
+	}
+	cmp := p.normText(t)
+	for i, path := range p.secret {
+		if indexPath(cmp, path) >= 0 {
+			return p.Secrets[i]
+		}
+	}
+	return ""
+}
+
+// normText expands ~ and $HOME in a text and lowercases it on a
+// case-insensitive file system, for comparing with paths.
+func (p *Protection) normText(t string) string {
+	norm := t
+	if p.Home != "" {
+		norm = strings.NewReplacer("${HOME}", p.Home, "$HOME", p.Home).Replace(norm)
+		norm = homeTilde.ReplaceAllStringFunc(norm, func(m string) string { return m[:len(m)-2] + p.Home + "/" })
+	}
+	norm = strings.ReplaceAll(norm, "file://", "")
+	if caseInsensitiveFS {
+		norm = strings.ToLower(norm)
+	}
+	return norm
 }
 
 // homeTilde matches "~/" at the start of a word.

@@ -12,7 +12,7 @@ func withProtection(t *testing.T) {
 	t.Helper()
 	SetProtection(&Protection{Home: "/home/ana", Paths: []string{
 		"/home/ana/.monitor", "/home/ana/.claude/settings.json", "/home/ana/.claude.json", "/opt/bin/monitor",
-	}})
+	}, Secrets: []string{"/home/ana/.monitor/telegram.json"}})
 	t.Cleanup(func() { SetProtection(nil) })
 }
 
@@ -42,6 +42,14 @@ func TestProtection(t *testing.T) {
 		{"claude-code", "Bash", map[string]any{"command": "monitor grant list && monitor grant revoke 3f2a && monitor deny 9b"}, ""},
 		{"claude-code", "Bash", map[string]any{"command": "monitor policy suggest --days 14 --write"}, "change the policy"},
 		{"claude-code", "Bash", map[string]any{"command": "monitor policy suggest --days 14 --json"}, ""},
+		// Pairing a Telegram chat decides who approves; the token is not even read.
+		{"claude-code", "Bash", map[string]any{"command": "monitor telegram setup"}, "where approvals are answered"},
+		{"claude-code", "Bash", map[string]any{"command": "./bin/monitor telegram off"}, "where approvals are answered"},
+		{"claude-code", "Bash", map[string]any{"command": "monitor telegram status && monitor telegram test"}, ""},
+		{"claude-code", "Read", map[string]any{"file_path": "/home/ana/.monitor/telegram.json"}, "read a secret of the monitor: ~/.monitor/telegram.json"},
+		{"claude-code", "Bash", map[string]any{"command": "cat ~/.monitor/telegram.json"}, "secret"},
+		{"server-filesystem", "read_file", map[string]any{"path": "$HOME/.monitor/telegram.json"}, "secret"},
+		{"claude-code", "Read", map[string]any{"file_path": "/home/ana/.monitor/telegram.json.bak"}, ""},
 		// Copying out of a protected path is a read; copying in is not.
 		{"claude-code", "Bash", map[string]any{"command": "cp -p ~/.monitor/policy.yaml /tmp/policy.bak"}, ""},
 		{"claude-code", "Bash", map[string]any{"command": "cp ~/.monitor/policy.yaml /tmp/a && shasum ~/.monitor/policy.yaml"}, ""},

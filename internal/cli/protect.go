@@ -11,6 +11,7 @@ import (
 	"github.com/Andrej997/local-ai-monitor/internal/clients"
 	"github.com/Andrej997/local-ai-monitor/internal/config"
 	"github.com/Andrej997/local-ai-monitor/internal/policy"
+	"github.com/Andrej997/local-ai-monitor/internal/telegram"
 )
 
 // configureProtection turns the built-in self-protection on or off
@@ -45,5 +46,8 @@ func configureProtection(s config.Settings, policyPath string) {
 		}
 		paths = append(paths, exe)
 	}
-	policy.SetProtection(&policy.Protection{Paths: paths, Home: home})
+	// The bot token lets whoever holds it send approval buttons in the
+	// developer's chat, so an agent is asked before it even reads it.
+	secrets := []string{abs(telegram.Path())}
+	policy.SetProtection(&policy.Protection{Paths: paths, Secrets: secrets, Home: home})
 }

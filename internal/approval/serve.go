@@ -21,8 +21,16 @@ type Host struct {
 	Notify bool
 	UIURL  string
 	Logf   func(string, ...any)
+	// Watchers also hear about new and settled requests (the Telegram bot).
+	Watchers []Watcher
 
 	seen map[string]bool
+}
+
+// Watcher is told about approval requests. Its methods must not block.
+type Watcher interface {
+	Pending(a sqlite.Approval) // a new pending request
+	Settled(id string)         // a request is no longer pending
 }
 
 // Run works until ctx is done, then clears the heartbeat.
@@ -76,10 +84,16 @@ func (h *Host) announce(ctx context.Context) {
 		if h.Notify {
 			notify("MCP monitor: approval needed", Describe(a)+" — open the monitor to allow or deny")
 		}
+		for _, w := range h.Watchers {
+			w.Pending(a)
+		}
 	}
 	for id := range h.seen {
 		if !pending[id] {
 			delete(h.seen, id)
+			for _, w := range h.Watchers {
+				w.Settled(id)
+			}
 		}
 	}
 }

@@ -50,6 +50,7 @@
     ['monitor policy suggest', 'Propose rules from what the agents did: hosts, folders written, MCP and connector tools, models. --write adds them to the policy file.', 'monitor policy suggest --only hosts,writes --write'],
     ['monitor tail -f', 'Watch requests in the terminal.'],
     ['monitor approve', 'List the calls waiting for approval; approve ID or deny ID answers one. --session, --for 1h or --path DIR also remember it.', 'monitor approve 3f2a9c --for 1h'],
+    ['monitor telegram setup', 'Answer waiting calls from your phone: pairs a Telegram bot you made with @BotFather, then each call arrives with Allow, Allow 1h and Deny buttons. Needs hook.ask: web for Claude Code calls. status, test and off manage it.', 'monitor telegram setup --hide-args'],
     ['monitor grant list', 'Remembered approvals; grant revoke ID ends one, grant add --from-span ID --for 1h makes one from a recorded call.'],
     ['monitor prune --older-than 7d', 'Delete old requests now.'],
     ['monitor redact "some text"', 'Show how a text would be stored after redaction. --list shows the language packs, --show en prints one as a template.'],

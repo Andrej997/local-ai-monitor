@@ -27,7 +27,7 @@ It is a single Go binary with a local web UI. No account, no cloud, no telemetry
 - **Stops secrets from leaving:** a rule with `contains_secret` asks or blocks when an API key, token, private key or password is about to go out in a tool call, such as a `curl` command or a web request. Dry-run mode to see what would be blocked. Changes apply within a second; an invalid policy blocks everything (fail-closed).
 - **Read a secret, then send it out:** the monitor notes when a session reads credentials (`.env`, `~/.ssh`, `~/.aws`, `printenv`, a key in a tool result) and which calls send data off the machine, and to where. A rule can ask before anything leaves a session that read secrets, or allow web requests only to the hosts you list. Secrets on their way to a model are recorded too, and can be blocked or masked.
 - **Sequences, loops and budgets:** rules over what a session did before the current call: a download followed by running the script, the same failing call retried again and again, too many calls a minute, or more tokens today than you allow.
-- **Approve risky calls:** `ask` rules hold a call until you click Allow or Deny in the web UI, with a desktop notification. Approve from the terminal too, and remember an approval for a session, a few hours or one folder, so the same call does not ask again.
+- **Approve risky calls:** `ask` rules hold a call until you click Allow or Deny in the web UI, with a desktop notification. Approve from the terminal or from your phone (a Telegram bot with Allow / Deny buttons), and remember an approval for a session, a few hours or one folder, so the same call does not ask again.
 - **Flags prompt injection:** tool results (web pages, files, e-mails) are scanned for text written to steer the model: "ignore previous instructions", "do not tell the user", hidden Unicode, instructions in HTML comments or base64. The call is marked, the model gets a warning, and an `after_injection` rule can ask before what comes next.
 - **Rules from real calls:** open a call and get the YAML of a rule that matches it, with how many recorded calls it would have caught. Replay the recorded calls through a draft policy before you enforce it, in the UI or with `monitor policy simulate`.
 - **Learn rules from what agents do:** after a few days of work, the monitor proposes a least-privilege policy from the recorded calls: the hosts that got data, the folders that got files, the tools of each MCP server and connector and the models that were used. Anything else asks first. Each proposal shows how many past calls it would have asked about.
@@ -112,7 +112,7 @@ Everything is undone with `monitor hook uninstall` and `monitor uninstall`.
 
 ## Contents
 
-- [Policy](#policy) · [Secrets leaving the machine](#secrets-leaving-the-machine) · [Ask before running](#ask-before-running) · [Remember an approval](#remember-an-approval) · [Try rules on recorded calls](#try-rules-on-recorded-calls) · [Prompt injection](#prompt-injection) · [Self-protection](#self-protection)
+- [Policy](#policy) · [Secrets leaving the machine](#secrets-leaving-the-machine) · [Ask before running](#ask-before-running) · [Remember an approval](#remember-an-approval) · [From your phone](#approve-from-your-phone-telegram) · [Try rules on recorded calls](#try-rules-on-recorded-calls) · [Prompt injection](#prompt-injection) · [Self-protection](#self-protection)
 - [Claude Code hook](#every-claude-code-tool-call-hook)
 - [MCP servers from config files](#mcp-servers-from-config-files-claude-desktop-cursor-claude-code) · [by hand](#use-with-an-mcp-client-by-hand)
 - [LLM calls and request paths](#llm-calls-and-request-paths)
@@ -265,6 +265,29 @@ When the same call asks again and again, remember the approval for a while inste
 - **Limits:** a remembered approval lasts at most 24 hours; for longer, write an `allow` rule. It never overrides a `deny`, and the [self-protection](#self-protection) cannot be remembered.
 - The Policy screen lists them with their scope, end and how often they were used, and revokes them; so does `monitor grant list` / `monitor grant revoke ID`. A call that went through this way is marked *remembered approval*.
 
+### Approve from your phone (Telegram)
+
+A call that waits for approval can also be answered in Telegram, so an agent does not stand still while you are away from the computer:
+
+1. In Telegram, make a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and copy its token.
+2. Run `monitor telegram setup` and paste the token (or set `MONITOR_TELEGRAM_TOKEN`). It shows a one-time code and a link: open the link on the phone and press **Start**. That pairs your private chat with the bot.
+3. For Claude Code calls, let the monitor ask instead of Claude Code's own prompt, and give yourself time to answer, in `config.yaml`:
+
+   ```yaml
+   hook: { ask: web }
+   ask: { timeout: 10m }
+   ```
+
+   then `monitor service restart`.
+
+Each waiting call then arrives in the chat: who wants to run what, the rule, the arguments (secrets redacted) and until when it waits, with **Allow**, **Allow 1h** (remembered, as above) and **Deny**. The web UI and the terminal can still answer it; the first answer counts, and the message then shows how the call ended. `/pending` sends the waiting calls again.
+
+- **Nothing listens for Telegram:** `monitor serve` polls the Bot API, so the monitor stays on `127.0.0.1` and needs no tunnel.
+- **Only you:** a button counts only from the paired user in the paired chat, and each button carries a signature made with a secret that stays in `~/.monitor/telegram.json` (mode 600, with the token). Messages from anyone else get no answer.
+- **The self-protection cannot be approved from the phone,** only denied: a call that would change the monitor itself is approved at the computer.
+- **Privacy:** messages pass through Telegram's servers (bot chats are not end-to-end encrypted). `monitor telegram setup --hide-args` leaves the arguments out.
+- `monitor telegram status` shows the pairing, `test` sends a test message, `off` forgets the bot. Serve notices a new or removed pairing within a few seconds.
+
 ### Try rules on recorded calls
 
 - **From a call:** open a call in the web UI and choose *Create a rule from this call*. Pick deny, ask or allow, how wide the match is (this tool, any server's tool of that name, the whole server; for LLM calls the model or the provider) and, with `capture.tools` on, a condition on one argument. You get the YAML to paste into the policy, and how many calls of the last 7 days it would have decided.
@@ -305,10 +328,10 @@ A built-in rule, `monitor-self-protection`, asks before a tool call that would c
 
 - writing to `~/.monitor` (policy, settings, database), the monitor binary, the MCP client configs, Claude Code's settings (`~/.claude/settings.json`, and any project's `.claude/settings.json` or `settings.local.json`, where hooks can be turned off), or the service file;
 - `monitor hook uninstall`, `monitor uninstall`, `monitor service uninstall`, stopping the service with `launchctl` or `systemctl`, killing the monitor;
-- `monitor approve` and `monitor grant add`, which would approve calls on your behalf;
+- `monitor approve` and `monitor grant add`, which would approve calls on your behalf, and `monitor telegram setup` / `off`, which decide where approvals are answered;
 - any request to the local API (`http://127.0.0.1:<port>/api/v1/…`).
 
-Reading these files is fine (`Read`, `cat`, MCP `read_*` tools). It runs before the policy file and ahead of extensions, in `dry-run` mode too, because a policy the agent can rewrite protects nothing. `self_protection: false` in `config.yaml` turns it off. It catches mistakes and plain attempts, not an agent that works around it on purpose (an obfuscated command, a script written elsewhere and run).
+Reading these files is fine (`Read`, `cat`, MCP `read_*` tools), except `~/.monitor/telegram.json`, which holds the Telegram bot token and the key that signs its buttons. It runs before the policy file and ahead of extensions, in `dry-run` mode too, because a policy the agent can rewrite protects nothing. `self_protection: false` in `config.yaml` turns it off. It catches mistakes and plain attempts, not an agent that works around it on purpose (an obfuscated command, a script written elsewhere and run).
 
 ## Every Claude Code tool call (hook)
 
@@ -617,6 +640,7 @@ internal/upstream/      servers.yaml: remote route name → real URL
 internal/policy/        rules, conditions, hot reload, built-in self-protection
 internal/simulate/      replays recorded calls through a policy or a new rule
 internal/suggest/       learning mode: rules proposed from recorded calls
+internal/telegram/      approvals answered from the phone through a Telegram bot
 internal/inject/        prompt-injection signals in tool results
 internal/hook/          Claude Code PreToolUse/PostToolUse hook
 internal/approval/      action "ask": held calls, decisions, remembered approvals (grants), heartbeat, notifications
