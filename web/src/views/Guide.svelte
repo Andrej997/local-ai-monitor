@@ -47,6 +47,7 @@
     ['monitor policy check', 'Validate the policy file.'],
     ['monitor policy test …', 'Ask what the policy would do with one call.', 'monitor policy test --server claude-code --tool Bash --args \'{"command":"rm -rf x"}\''],
     ['monitor policy simulate', 'Replay the recorded calls of the last days through the policy (or a draft with --policy) and list what it would change.'],
+    ['monitor policy suggest', 'Propose rules from what the agents did: hosts, folders written, MCP and connector tools, models. --write adds them to the policy file.', 'monitor policy suggest --only hosts,writes --write'],
     ['monitor tail -f', 'Watch requests in the terminal.'],
     ['monitor approve', 'List the calls waiting for approval; approve ID or deny ID answers one. --session, --for 1h or --path DIR also remember it.', 'monitor approve 3f2a9c --for 1h'],
     ['monitor grant list', 'Remembered approvals; grant revoke ID ends one, grant add --from-span ID --for 1h makes one from a recorded call.'],
@@ -241,6 +242,12 @@ rules:
         <li>
           <strong>Try before you enforce:</strong> the Policy screen replays the recorded calls through an edited copy of the policy
           and lists every call it would handle differently. Calls whose arguments were not stored count as unknown.
+        </li>
+        <li>
+          <strong>Learn rules from what the agents did:</strong> <em>Suggest rules from what the agents did</em> on the Policy screen
+          (or <code>monitor policy suggest</code>) proposes rules from the recorded calls: data goes only to the hosts seen, files are
+          written only in the folders seen, only the tools seen of each MCP server and connector and only the models seen are used.
+          Anything else asks first. The rules go after yours, so yours still win; <code>monitor policy suggest --write</code> adds them.
         </li>
         <li>
           <strong>Built-in self-protection</strong> asks before an agent changes the monitor itself: its files, the Claude Code hooks

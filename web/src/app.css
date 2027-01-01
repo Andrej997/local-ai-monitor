@@ -633,3 +633,15 @@ pre.diff .add { background: color-mix(in srgb, var(--good) 16%, transparent); }
 pre.diff .del { background: color-mix(in srgb, var(--critical) 14%, transparent); }
 pre.diff .hunk { color: var(--ink-2); }
 pre.diff.not-applied, .diff-call.not-applied { opacity: .6; }
+
+/* Suggested rules (learning mode), Policy screen */
+.card.suggest { margin-top: 24px; }
+.suggest label.check { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; }
+.sg { padding: 12px 0; border-top: 1px solid var(--hairline); }
+.sg:first-of-type { border-top: 0; }
+.sg-head { margin-bottom: 2px; }
+.sg-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; align-items: center; }
+.sg .hint { margin: 6px 0 0; }
+pre.sg-yaml { margin: 12px 0 0; padding: 14px 16px; border-radius: var(--radius-sm); background: var(--tile); color: var(--on-tile);
+  font-family: var(--mono); font-size: 12.5px; line-height: 1.5; overflow: auto; max-height: 360px; white-space: pre; }
+.sg-chips .chip .muted { margin-left: 6px; }

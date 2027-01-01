@@ -40,6 +40,8 @@ func TestProtection(t *testing.T) {
 		{"claude-code", "Bash", map[string]any{"command": "monitor approve 3f2a --for 8h"}, "on the developer's behalf"},
 		{"claude-code", "Bash", map[string]any{"command": "./bin/monitor grant add --rule x --server s --tool t"}, "on the developer's behalf"},
 		{"claude-code", "Bash", map[string]any{"command": "monitor grant list && monitor grant revoke 3f2a && monitor deny 9b"}, ""},
+		{"claude-code", "Bash", map[string]any{"command": "monitor policy suggest --days 14 --write"}, "change the policy"},
+		{"claude-code", "Bash", map[string]any{"command": "monitor policy suggest --days 14 --json"}, ""},
 		// Copying out of a protected path is a read; copying in is not.
 		{"claude-code", "Bash", map[string]any{"command": "cp -p ~/.monitor/policy.yaml /tmp/policy.bak"}, ""},
 		{"claude-code", "Bash", map[string]any{"command": "cp ~/.monitor/policy.yaml /tmp/a && shasum ~/.monitor/policy.yaml"}, ""},

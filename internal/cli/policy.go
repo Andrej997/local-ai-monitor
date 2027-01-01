@@ -134,7 +134,7 @@ rules:
 
 func runPolicy(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: monitor policy init | check | test | simulate")
+		fmt.Fprintln(os.Stderr, "usage: monitor policy init | check | test | simulate | suggest")
 		return 2
 	}
 	switch args[0] {
@@ -146,8 +146,10 @@ func runPolicy(args []string) int {
 		return policyTest(args[1:])
 	case "simulate":
 		return policySimulate(args[1:])
+	case "suggest":
+		return policySuggest(args[1:])
 	}
-	fmt.Fprintf(os.Stderr, "unknown policy command %q (init, check, test, simulate)\n", args[0])
+	fmt.Fprintf(os.Stderr, "unknown policy command %q (init, check, test, simulate, suggest)\n", args[0])
 	return 2
 }
 

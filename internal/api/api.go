@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,6 +35,7 @@ import (
 	"github.com/Andrej997/local-ai-monitor/internal/policy"
 	"github.com/Andrej997/local-ai-monitor/internal/simulate"
 	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
+	"github.com/Andrej997/local-ai-monitor/internal/suggest"
 	"github.com/Andrej997/local-ai-monitor/pkg/ext"
 )
 
@@ -145,6 +147,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/traces/{id}", s.guard(read, s.needStore(s.trace)))
 	mux.HandleFunc("GET /api/v1/policy", s.guard(ext.ActionReadPolicy, s.policy))
 	mux.HandleFunc("POST /api/v1/policy/simulate", s.guard(ext.ActionReadEvents, s.needStore(s.simulate)))
+	mux.HandleFunc("GET /api/v1/policy/suggest", s.guard(ext.ActionReadContent, s.needStore(s.suggest)))
 	mux.HandleFunc("GET /api/v1/spans/{span_id}/content", s.guard(ext.ActionReadContent, s.needStore(s.content)))
 	mux.HandleFunc("GET /api/v1/spans/{span_id}/why", s.guard(read, s.needStore(s.why)))
 	mux.HandleFunc("GET /api/v1/spans/{span_id}/changes", s.guard(ext.ActionReadContent, s.needStore(s.spanChanges)))
@@ -788,6 +791,68 @@ func (s *Server) simulate(w http.ResponseWriter, r *http.Request) {
 		examples = append(examples, SimulateExample{Span: ToSpan(e.Call), Was: e.Was, Now: e.Now, Change: e.Change})
 	}
 	writeJSON(w, map[string]any{"report": rep, "examples": examples, "days": days, "rule": focus})
+}
+
+// suggest proposes rules learned from the recorded calls (learning mode)
+// and replays the calls with them after the policy's rules. It reads,
+// never writes: "monitor policy suggest --write" adds them to the file.
+// Query: days (default 7, at most 90), only (comma-separated groups).
+func (s *Server) suggest(w http.ResponseWriter, r *http.Request) {
+	days := 7
+	if v := r.URL.Query().Get("days"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "days: a positive number")
+			return
+		}
+		days = min(n, 90)
+	}
+	only := map[string]bool{}
+	for _, g := range strings.Split(r.URL.Query().Get("only"), ",") {
+		if g = strings.TrimSpace(g); g == "" {
+			continue
+		}
+		if !slices.Contains(suggest.Groups, g) {
+			writeError(w, http.StatusBadRequest, "only: unknown group "+strconv.Quote(g))
+			return
+		}
+		only[g] = true
+	}
+	p := s.Policy()
+	since := s.now().Add(-time.Duration(days) * 24 * time.Hour)
+	rep, err := suggest.Build(r.Context(), s.Store, suggest.Options{Since: since, Only: only, Policy: p})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := map[string]any{"report": rep, "days": days, "yaml": rep.YAML(), "examples": []SimulateExample{}}
+	if len(rep.Suggestions) == 0 {
+		writeJSON(w, out)
+		return
+	}
+	sim, err := suggest.Check(r.Context(), s.Store, p, rep, since, 20)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	examples := make([]SimulateExample, 0, len(sim.Examples))
+	for _, e := range sim.Examples {
+		examples = append(examples, SimulateExample{Span: ToSpan(e.Call), Was: e.Was, Now: e.Now, Change: e.Change})
+	}
+	out["examples"] = examples
+	out["simulation"] = map[string]int{"calls": sim.Calls, "asks": rep.Asks}
+	// The policy file as it would be with the rules, for "try changes".
+	text, err := readPolicyText(s.Info.PolicyPath)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if after, err := suggest.Append(text, rep.YAML()); err != nil {
+		out["policy_after_error"] = err.Error()
+	} else {
+		out["policy_after"] = after
+	}
+	writeJSON(w, out)
 }
 
 // ---- status ----

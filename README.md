@@ -30,6 +30,7 @@ It is a single Go binary with a local web UI. No account, no cloud, no telemetry
 - **Approve risky calls:** `ask` rules hold a call until you click Allow or Deny in the web UI, with a desktop notification. Approve from the terminal too, and remember an approval for a session, a few hours or one folder, so the same call does not ask again.
 - **Flags prompt injection:** tool results (web pages, files, e-mails) are scanned for text written to steer the model: "ignore previous instructions", "do not tell the user", hidden Unicode, instructions in HTML comments or base64. The call is marked, the model gets a warning, and an `after_injection` rule can ask before what comes next.
 - **Rules from real calls:** open a call and get the YAML of a rule that matches it, with how many recorded calls it would have caught. Replay the recorded calls through a draft policy before you enforce it, in the UI or with `monitor policy simulate`.
+- **Learn rules from what agents do:** after a few days of work, the monitor proposes a least-privilege policy from the recorded calls: the hosts that got data, the folders that got files, the tools of each MCP server and connector and the models that were used. Anything else asks first. Each proposal shows how many past calls it would have asked about.
 - **Guards itself:** a built-in rule asks before an agent edits the policy, removes the Claude Code hook, stops the service or calls the monitor's local API.
 - **LLM proxy** for the Anthropic and OpenAI APIs (and OpenAI-compatible ones such as Ollama or vLLM): model, tokens and the tools each response asked for, streamed through without delay.
 - **Request paths:** LLM calls and the tool calls they caused, linked into one trace per agent task, with a waterfall view.
@@ -127,6 +128,7 @@ monitor policy init      # writes ~/.monitor/policy.yaml in dry-run mode
 monitor policy check     # validates it
 monitor policy test --server filesystem --tool write_file --args '{"path":"/etc/hosts"}'
 monitor policy simulate  # replays the recorded calls through it
+monitor policy suggest   # proposes rules from what the agents did (--write adds them)
 ```
 
 ```yaml
@@ -267,6 +269,13 @@ When the same call asks again and again, remember the approval for a while inste
 
 - **From a call:** open a call in the web UI and choose *Create a rule from this call*. Pick deny, ask or allow, how wide the match is (this tool, any server's tool of that name, the whole server; for LLM calls the model or the provider) and, with `capture.tools` on, a condition on one argument. You get the YAML to paste into the policy, and how many calls of the last 7 days it would have decided.
 - **A whole draft:** the Policy screen replays the recorded calls through an edited copy of the policy and lists every call it would handle differently: newly denied, newly asked, no longer denied. From the terminal, `monitor policy simulate --policy draft.yaml --days 30`.
+- **Learned from what the agents did:** the Policy screen's *Suggest rules from what the agents did*, or `monitor policy suggest`, reads the recorded calls of the last days (7 by default) and proposes rules in four groups:
+  - **hosts:** calls that send data out (`sends_out`) may go only to the hosts seen (`not_host_in`); three or more names under one domain become `*.domain`. Stand-in names (`*.example`, `example.com`, `.test`) and what only looked like a host are left out. A call whose destination its arguments do not show (`git push origin`, `curl $URL`) will ask.
+  - **writes:** `Write`, `Edit`, `MultiEdit`, `NotebookEdit` and MCP `write_file`/`edit_file` only under the folders seen (needs `capture.tools`; shell commands that write are not covered).
+  - **tools:** for each MCP server and connector, the tools seen are allowed and any other tool of that server asks. A new server is not affected.
+  - **models:** for each LLM provider, the models seen are allowed and any other model asks.
+
+  The rules go **after** your rules, so an existing rule always wins, and they are proposed only when the policy's `default` is `allow`. Each group shows what it learned from and how many recorded calls it would have asked about. `monitor policy suggest --write` (or `--only hosts,writes --days 14`) adds them to the end of the `rules:` list and keeps a backup in `~/.monitor/backups/`; with no policy file it starts one in dry-run mode. Run it again after removing the `learned-…` rules of a group to learn it again. An agent running `--write` is asked about by the self-protection.
 - Nothing is saved from the UI: rules are changed in the file.
 - Arguments are stored only with `capture.tools` on, and then redacted. A rule that tests arguments cannot be decided for a call without them; such calls are counted as *unknown*, not guessed. Redacted credentials still count for `contains_secret`, through their `[REDACTED:<kind>]` marks.
 
@@ -607,6 +616,7 @@ internal/clients/       finding and rewriting client configs, order-preserving J
 internal/upstream/      servers.yaml: remote route name → real URL
 internal/policy/        rules, conditions, hot reload, built-in self-protection
 internal/simulate/      replays recorded calls through a policy or a new rule
+internal/suggest/       learning mode: rules proposed from recorded calls
 internal/inject/        prompt-injection signals in tool results
 internal/hook/          Claude Code PreToolUse/PostToolUse hook
 internal/approval/      action "ask": held calls, decisions, remembered approvals (grants), heartbeat, notifications

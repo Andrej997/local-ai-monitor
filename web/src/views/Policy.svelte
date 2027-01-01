@@ -5,6 +5,7 @@
   import Icon from '../lib/Icon.svelte';
   import SpanDetail from '../lib/SpanDetail.svelte';
   import Grants from '../lib/Grants.svelte';
+  import Suggest from '../lib/Suggest.svelte';
 
   let p = $state(null);
   let error = $state('');
@@ -74,6 +75,13 @@
     } finally {
       simRunning = false;
     }
+  }
+  // "Try them below": the policy with the suggested rules goes into the draft.
+  let simCard = $state(null);
+  function tryDraft(text) {
+    draft = text;
+    sim = null;
+    simCard?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   const changeText = {
     'newly-denied': 'newly denied',
@@ -231,7 +239,9 @@
 
   <Grants />
 
-  <section class="card sim">
+  <Suggest ontry={tryDraft} onselect={(s) => (selected = s)} />
+
+  <section class="card sim" bind:this={simCard}>
     <div class="card-head"><h3>Try changes on recorded calls</h3></div>
     <div class="sim-body">
     <p class="muted">

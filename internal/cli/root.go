@@ -58,8 +58,10 @@ Usage:
       eval "$(monitor env)" then start the agent (e.g. claude) in that shell.
   monitor tail [-f] [-n N] [--server NAME] [--blocked] [--json]
       Show recorded requests.
-  monitor policy init | check | test
-      Create, validate or try out the policy file.
+  monitor policy init | check | test | simulate | suggest
+      Create, validate or try out the policy file; simulate replays the
+      recorded calls through it; suggest proposes rules from what the agents
+      did (--write adds them).
   monitor approve [ID] [--session] [--for 1h] [--path DIR] | deny [ID]
       Answer a call waiting for approval (no ID: list them); the flags also
       remember the approval as a grant.

@@ -30,6 +30,9 @@ type Options struct {
 	Limit    int    // most calls replayed; default 20000
 	Examples int    // most examples returned; default 50
 	Focus    string // a rule name: examples are the calls it decides, not the changes
+	// FocusPrefix: examples are the calls changed by rules whose name
+	// starts with it (learned rules), not every change.
+	FocusPrefix string
 }
 
 // Outcome is what a policy did, or would do, with one call.
@@ -224,6 +227,8 @@ func Run(ctx context.Context, st *sqlite.Store, p *policy.Policy, o Options) (*R
 		keep := change != Same && change != Unknown
 		if o.Focus != "" {
 			keep = d.Rule == o.Focus
+		} else if o.FocusPrefix != "" {
+			keep = keep && strings.HasPrefix(d.Rule, o.FocusPrefix)
 		}
 		if keep {
 			examples = append(examples, Example{Call: c.Row, Was: was, Now: now, Change: change})
