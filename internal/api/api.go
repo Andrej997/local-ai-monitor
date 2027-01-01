@@ -76,6 +76,12 @@ type Server struct {
 	Token   string          // required to decide approvals; handed to the UI by /status
 	// Telegram returns the paired bot's username, or "" (see internal/telegram).
 	Telegram func() string
+	// AskIn reads where Claude Code calls under an ask rule are answered
+	// (config.AskInClaude or AskInWeb) and how long they wait, from
+	// config.yaml now: the hook reads it on every call, so it can change
+	// while serve runs. SetAskIn changes it and returns a note for the UI.
+	AskIn    func() (mode string, timeoutS int)
+	SetAskIn func(mode string) (note string, err error)
 	Logf     func(string, ...any)
 	Now      func() time.Time
 
@@ -157,6 +163,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/traces/{id}/changes", s.guard(ext.ActionReadContent, s.needStore(s.traceChanges)))
 	mux.HandleFunc("GET /api/v1/approvals", s.guard(ext.ActionReadApprovals, s.needStore(s.approvals)))
 	mux.HandleFunc("POST /api/v1/approvals/{id}", s.guard(ext.ActionDecideApproval, s.needStore(s.decide)))
+	mux.HandleFunc("POST /api/v1/settings/approvals", s.guard(ext.ActionDecideApproval, s.setAskIn))
 	mux.HandleFunc("GET /api/v1/grants", s.guard(ext.ActionReadApprovals, s.needStore(s.grants)))
 	mux.HandleFunc("POST /api/v1/grants", s.guard(ext.ActionDecideApproval, s.needStore(s.grantFromSpan)))
 	mux.HandleFunc("POST /api/v1/grants/{id}/revoke", s.guard(ext.ActionDecideApproval, s.needStore(s.revokeGrant)))
@@ -866,6 +873,10 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if s.Telegram != nil {
 		telegramBot = s.Telegram()
 	}
+	info := s.Info
+	if s.AskIn != nil {
+		info.HookAsk, info.AskTimeoutS = s.AskIn()
+	}
 	var remotes []string
 	if s.Remotes != nil {
 		remotes = s.Remotes()
@@ -874,7 +885,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		remotes = []string{}
 	}
 	writeJSON(w, map[string]any{
-		"info":            s.Info,
+		"info":            info,
 		"store_ok":        s.Store != nil,
 		"policy_mode":     p.Mode,
 		"policy_invalid":  p.Invalid != "",
@@ -1043,6 +1054,45 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 		s.Audit(ext.AuditEvent{Time: s.now(), Kind: ext.AuditApproval, Principal: who.ID, Data: data})
 	}
 	writeJSON(w, map[string]string{"id": id, "state": state})
+}
+
+// setAskIn switches where Claude Code calls under an ask rule are answered:
+// in Claude Code's own prompt ("claude") or here, on the desktop and on a
+// paired phone ("web"). It writes hook.ask (and, for web, a longer
+// ask.timeout) to config.yaml.
+func (s *Server) setAskIn(w http.ResponseWriter, r *http.Request) {
+	if !s.changeAllowed(w, r) {
+		return
+	}
+	if s.SetAskIn == nil {
+		writeError(w, http.StatusNotImplemented, "this server cannot change where calls are approved")
+		return
+	}
+	var body struct {
+		Ask string `json:"ask"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	if body.Ask != "claude" && body.Ask != "web" {
+		writeError(w, http.StatusBadRequest, `ask must be "claude" or "web"`)
+		return
+	}
+	note, err := s.SetAskIn(body.Ask)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	who := PrincipalFrom(r.Context())
+	if s.Logf != nil {
+		s.Logf("approvals for Claude Code calls: %s (changed in the web UI by %s)", body.Ask, who.Name)
+	}
+	out := map[string]any{"ask": body.Ask, "note": note}
+	if s.AskIn != nil {
+		out["ask"], out["timeout_s"] = s.AskIn()
+	}
+	writeJSON(w, out)
 }
 
 // ---- helpers ----

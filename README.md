@@ -271,20 +271,13 @@ A call that waits for approval can also be answered in Telegram, so an agent doe
 
 1. In Telegram, make a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and copy its token.
 2. Run `monitor telegram setup` and paste the token (or set `MONITOR_TELEGRAM_TOKEN`). It shows a one-time code and a link: open the link on the phone and press **Start**. That pairs your private chat with the bot.
-3. For Claude Code calls, let the monitor ask instead of Claude Code's own prompt, and give yourself time to answer, in `config.yaml`:
-
-   ```yaml
-   hook: { ask: web }
-   ask: { timeout: 10m }
-   ```
-
-   then `monitor service restart`.
+3. For Claude Code calls, let the monitor ask instead of Claude Code's own prompt: `monitor hook ask web`. It sets `hook.ask: web` in `config.yaml` (keeping the rest of the file), raises a wait under 2 minutes to 10 (`--timeout` picks another) and applies from the next call, without a restart. `monitor hook ask claude` goes back to Claude Code's prompt. Once a bot is paired, the **Approve in** switch in the web UI's header does the same with one click.
 
 Each waiting call then arrives in the chat: who wants to run what, the rule, the arguments (secrets redacted) and until when it waits, with **Allow**, **Allow 1h** (remembered, as above) and **Deny**. The web UI and the terminal can still answer it; the first answer counts, and the message then shows how the call ended. `/pending` sends the waiting calls again.
 
 - **Nothing listens for Telegram:** `monitor serve` polls the Bot API, so the monitor stays on `127.0.0.1` and needs no tunnel.
 - **Only you:** a button counts only from the paired user in the paired chat, and each button carries a signature made with a secret that stays in `~/.monitor/telegram.json` (mode 600, with the token). Messages from anyone else get no answer.
-- **The self-protection cannot be approved from the phone,** only denied: a call that would change the monitor itself is approved at the computer.
+- **The self-protection is denied-only on the phone by default:** a call that would change the monitor itself (its policy, settings, hooks or service) gets only **Deny** there, so that a slip of the thumb or someone else in your Telegram account cannot turn the monitor off. `monitor telegram self-protection on` adds **Allow once** for those calls too, as in the web UI, with a warning in the message; they are never remembered. `off` goes back to deny only.
 - **Privacy:** messages pass through Telegram's servers (bot chats are not end-to-end encrypted). `monitor telegram setup --hide-args` leaves the arguments out.
 - `monitor telegram status` shows the pairing, `test` sends a test message, `off` forgets the bot. Serve notices a new or removed pairing within a few seconds.
 

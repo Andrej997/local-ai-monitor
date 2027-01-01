@@ -37,6 +37,10 @@ type Config struct {
 	// HideArgs leaves the call's (redacted) arguments out of the messages,
 	// which then pass through Telegram's servers with less detail.
 	HideArgs bool `json:"hide_args,omitempty"`
+	// AllowProtected lets calls under the self-protection be approved from
+	// the phone too, once each, as in the web UI. Off, they can only be
+	// denied there.
+	AllowProtected bool `json:"allow_self_protection,omitempty"`
 }
 
 // Path is where the configuration is kept.
@@ -91,7 +95,7 @@ func (c *Config) valid() error {
 // same reports whether two configurations work the same way.
 func (c *Config) same(o *Config) bool {
 	return c.Token == o.Token && c.Bot == o.Bot && c.ChatID == o.ChatID && c.UserID == o.UserID &&
-		c.Secret == o.Secret && c.HideArgs == o.HideArgs
+		c.Secret == o.Secret && c.HideArgs == o.HideArgs && c.AllowProtected == o.AllowProtected
 }
 
 // Save writes the configuration atomically with mode 0600.

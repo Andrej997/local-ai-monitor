@@ -25,6 +25,7 @@ import (
 )
 
 const hookUsage = `usage: monitor hook install [--dry-run] [--settings FILE] | uninstall [--dry-run] [--settings FILE]
+       monitor hook ask [claude | web] [--timeout 10m]   (where ask rules are answered)
        monitor hook pre | post | failure   (run by Claude Code, JSON on stdin)
 `
 
@@ -38,6 +39,8 @@ func runHook(args []string) int {
 		return runHookEvent(args[0])
 	case "install", "uninstall":
 		return runHookInstall(args[0], args[1:])
+	case "ask":
+		return runHookAsk(args[1:])
 	}
 	fmt.Fprint(os.Stderr, hookUsage)
 	return 2

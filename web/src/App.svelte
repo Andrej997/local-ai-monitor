@@ -20,7 +20,7 @@
   import Guide from './views/Guide.svelte';
   import Icon from './lib/Icon.svelte';
   import Approvals from './lib/Approvals.svelte';
-  import { get, setToken, setInfo } from './lib/api.js';
+  import { get, post, setToken, setInfo } from './lib/api.js';
   import { effectiveTheme, setTheme } from './lib/theme.js';
 
   let theme = $state(effectiveTheme());
@@ -70,6 +70,34 @@
     const t = setInterval(loadStatus, 5000);
     return () => clearInterval(t);
   });
+
+  // Where Claude Code calls under an ask rule are answered: in Claude Code's
+  // own prompt, or by the monitor (this UI, a desktop notification and the
+  // paired Telegram bot). Shown once a bot is paired, or while "web" is on.
+  let askBusy = $state(false);
+  let askNote = $state('');
+  let askNoteTimer;
+  let askIn = $derived(status?.info?.hook_ask === 'web' ? 'web' : 'claude');
+  let showAsk = $derived(!!status && (!!status.telegram || status.info?.hook_ask === 'web'));
+  async function setAsk(mode) {
+    if (askBusy || askIn === mode) return;
+    askBusy = true;
+    try {
+      const r = await post('settings/approvals', { ask: mode });
+      const where = mode === 'web' ? (status.telegram ? 'on the phone and here' : 'here') : "in Claude Code's prompt";
+      showNote(`Claude Code calls are now approved ${where}, from the next call.${r.note ? ' ' + r.note : ''}`);
+      await loadStatus();
+    } catch (e) {
+      showNote('Could not switch: ' + e.message);
+    } finally {
+      askBusy = false;
+    }
+  }
+  function showNote(text) {
+    askNote = text;
+    clearTimeout(askNoteTimer);
+    askNoteTimer = setTimeout(() => (askNote = ''), 8000);
+  }
 </script>
 
 <header class="top">
@@ -90,6 +118,25 @@
     {/each}
   </nav>
   <div class="meta">
+    {#if showAsk}
+      <div class="ask-switch" role="group" aria-label="Where Claude Code calls under an ask rule are approved">
+        <span class="ask-label">Approve in</span>
+        <button
+          class:on={askIn === 'claude'}
+          aria-pressed={askIn === 'claude'}
+          disabled={askBusy}
+          onclick={() => setAsk('claude')}
+          title="Approve in: Claude Code asks in its own prompt, in the terminal (monitor hook ask claude)"
+        >Claude Code</button>
+        <button
+          class:on={askIn === 'web'}
+          aria-pressed={askIn === 'web'}
+          disabled={askBusy}
+          onclick={() => setAsk('web')}
+          title={`Approve in: the monitor asks here, in a desktop notification${status.telegram ? ` and on the phone (@${status.telegram})` : ''}; calls wait up to ${Math.round((status.info.ask_timeout_s || 60) / 60)} min (monitor hook ask web)`}
+        >{status.telegram ? 'Phone & web' : 'Web'}</button>
+      </div>
+    {/if}
     <button
       class="theme-switch"
       onclick={toggleTheme}
@@ -130,6 +177,9 @@
     {/if}
   </div>
 </header>
+{#if askNote}
+  <div class="toast" role="status">{askNote}</div>
+{/if}
 
 <main>
   {#if !(route === 'paths' && param)}

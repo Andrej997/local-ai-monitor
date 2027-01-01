@@ -43,6 +43,9 @@ Usage:
       Check every Claude Code tool call against the policy (built-in tools,
       claude.ai connectors, plugin and MCP servers) through Claude Code hooks
       in ~/.claude/settings.json. Claude Code runs "monitor hook pre|post|failure".
+  monitor hook ask [claude | web] [--timeout 10m]
+      Answer ask rules in Claude Code's prompt (claude) or in the monitor:
+      web UI, desktop notification, Telegram (web). Applies to the next call.
   monitor serve [--addr 127.0.0.1:8787] [--open] [--capture-tools] [--capture-prompts]
                 [--retention 30d] [--otlp-endpoint URL] [--ask-timeout 60s]
       Web UI at http://127.0.0.1:8787/ (also where "ask" calls are approved),

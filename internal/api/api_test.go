@@ -208,3 +208,32 @@ func TestExtensionsAuth(t *testing.T) {
 		t.Fatalf("status: %s", body)
 	}
 }
+
+func TestSetAskIn(t *testing.T) {
+	s, _, srv := newServer(t)
+	url := srv.URL + "/api/v1/settings/approvals"
+	ok := map[string]string{"X-Monitor-Token": "tok123", "Origin": "http://127.0.0.1:8787", "Content-Type": "application/json"}
+	if code, _ := do(t, "POST", url, `{"ask":"web"}`, ok); code != 501 {
+		t.Fatalf("without SetAskIn: %d", code)
+	}
+	mode, wait := "claude", 60
+	s.AskIn = func() (string, int) { return mode, wait }
+	s.SetAskIn = func(m string) (string, error) { mode, wait = m, 600; return "longer wait", nil }
+	if code, _ := do(t, "POST", url, `{"ask":"web"}`, map[string]string{"Origin": ok["Origin"], "Content-Type": "application/json"}); code != 403 {
+		t.Fatalf("without token: %d", code)
+	}
+	if code, _ := do(t, "POST", url, `{"ask":"phone"}`, ok); code != 400 {
+		t.Fatalf("bad value: %d", code)
+	}
+	if mode != "claude" {
+		t.Fatal("changed by a refused request")
+	}
+	code, body := do(t, "POST", url, `{"ask":"web"}`, ok)
+	if code != 200 || !strings.Contains(body, `"ask":"web"`) || !strings.Contains(body, `"timeout_s":600`) || !strings.Contains(body, "longer wait") {
+		t.Fatalf("switch: %d %s", code, body)
+	}
+	_, body = do(t, "GET", srv.URL+"/api/v1/status", "", nil)
+	if !strings.Contains(body, `"hook_ask":"web"`) || !strings.Contains(body, `"ask_timeout_s":600`) {
+		t.Fatalf("status after the switch: %s", body)
+	}
+}

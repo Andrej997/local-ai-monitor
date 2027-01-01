@@ -193,6 +193,14 @@ func runServe(args []string) int {
 		},
 		Remotes: registry.Names,
 		Token:   newToken(),
+		AskIn: func() (string, int) {
+			s, err := config.LoadSettings()
+			if err != nil {
+				return settings.HookAsk, int(settings.AskTimeout.Seconds())
+			}
+			return s.HookAsk, int(s.AskTimeout.Seconds())
+		},
+		SetAskIn: func(mode string) (string, error) { return setHookAsk(mode, 0, false) },
 		Telegram: func() string {
 			if c, _ := telegram.Load(telegram.Path()); c != nil {
 				return c.Bot

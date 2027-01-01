@@ -670,3 +670,23 @@ pre.sg-yaml { margin: 12px 0 0; padding: 14px 16px; border-radius: var(--radius-
 /* The commands table keeps to the page width: long examples scroll inside their cell. */
 .guide table.grid.commands { table-layout: fixed; }
 .guide table.grid.commands td.cmd { width: 290px; }
+
+/* Where ask rules are answered (header) */
+.ask-switch { display: inline-flex; align-items: center; gap: 2px; padding: 3px; background: var(--fill); border-radius: 999px; }
+.ask-switch .ask-label { padding: 0 8px 0 10px; font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
+.ask-switch button {
+  height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--ink-2);
+  font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer;
+}
+.ask-switch button:hover:not(:disabled) { color: var(--ink); }
+.ask-switch button.on { color: var(--ink); background: var(--surface); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1); cursor: default; }
+.ask-switch button:disabled { cursor: progress; }
+.toast {
+  position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 50; max-width: min(640px, 92vw);
+  padding: 12px 18px; border-radius: var(--radius-sm); background: var(--inverse); color: var(--on-inverse);
+  font-size: 14px; line-height: 1.5; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.top nav a { white-space: nowrap; }
+@media (max-width: 1500px) { .ask-switch .ask-label { display: none; } }
+.steps li.sub { counter-increment: none; }
+.steps li.sub::before { content: attr(data-step); width: 34px; border-radius: 14px; left: 17px; font-size: 13px; }

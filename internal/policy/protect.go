@@ -120,7 +120,7 @@ var (
 	policyWriteCmd = regexp.MustCompile(`(?i)\bmonitor\s+policy\s+suggest\b[^\n;|&]*--write\b`)
 	// Commands that pair a Telegram chat (whoever holds it approves calls)
 	// or disconnect it.
-	telegramCmd = regexp.MustCompile(`(?i)\bmonitor\s+telegram\s+(?:setup|off)\b`)
+	telegramCmd = regexp.MustCompile(`(?i)\bmonitor\s+telegram\s+(?:setup|off|self-protection\s+on)\b|\bmonitor\s+hook\s+ask\s+(?:claude|web)\b`)
 	// Shell words that write, move or delete; a command that names a
 	// protected path without one of them only reads it.
 	shellWrite = regexp.MustCompile(`>|\b(?:tee|rm|mv|cp|ln|chmod|chown|chflags|truncate|dd|install|touch|unlink|rsync|sqlite3|python3?|node|ruby|perl|sed|awk|jq|echo|printf|vi|vim|nano|ed|emacs|code|open|defaults|plutil|curl|wget|tar|zip|unzip|git|xargs|bash|sh|zsh|eval|source)\b`)

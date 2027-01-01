@@ -53,7 +53,8 @@
     ['monitor policy suggest', 'Propose rules from what the agents did: hosts, folders written, MCP and connector tools, models. --write adds them to the policy file.', 'monitor policy suggest --only hosts,writes --write'],
     ['monitor tail -f', 'Watch requests in the terminal.'],
     ['monitor approve', 'List the calls waiting for approval; approve ID or deny ID answers one. --session, --for 1h or --path DIR also remember it.', 'monitor approve 3f2a9c --for 1h'],
-    ['monitor telegram setup', 'Answer waiting calls from your phone: pairs a Telegram bot you made with @BotFather, then each call arrives with Allow, Allow 1h and Deny buttons. Needs hook.ask: web for Claude Code calls. status, test and off manage it.', 'monitor telegram setup --hide-args'],
+    ['monitor hook ask web', 'Answer ask rules for Claude Code calls in the monitor (here, a desktop notification, Telegram) instead of Claude Code\'s prompt; monitor hook ask claude switches back. Applies to the next call. Same as the Approve in switch in the header.', 'monitor hook ask web --timeout 5m'],
+    ['monitor telegram setup', 'Answer waiting calls from your phone: pairs a Telegram bot you made with @BotFather, then each call arrives with Allow, Allow 1h and Deny buttons. Claude Code calls need monitor hook ask web. status, test and off manage it; self-protection on also allows approving calls that change the monitor itself.', 'monitor telegram self-protection on'],
     ['monitor grant list', 'Remembered approvals; grant revoke ID ends one, grant add --from-span ID --for 1h makes one from a recorded call.'],
     ['monitor prune --older-than 7d', 'Delete old requests now.'],
     ['monitor redact "some text"', 'Show how a text would be stored after redaction. --list shows the language packs, --show en prints one as a template.'],
@@ -296,20 +297,24 @@ rules:
           </p>
         </li>
         <li>
-          <h3>Let the monitor ask, and give yourself time</h3>
+          <h3>Let the monitor ask</h3>
           <p>
-            Claude Code normally asks in its own prompt, which the phone cannot answer. Put this in
-            <code class="mono">{info.config_path || '~/.monitor/config.yaml'}</code>:
+            Claude Code normally asks in its own prompt, in the terminal, which the phone cannot answer. This hands those questions
+            to the monitor: this page, a desktop notification and the phone.
           </p>
-          <Code kind="file" text={`hook:
-  ask: web        # Claude Code calls wait for the monitor's answer
-ask:
-  timeout: 10m    # how long a call waits (5s to 10m); no answer means deny`} />
+          <Code text={`monitor hook ask web`} />
           <p>
-            Then <code>monitor service restart</code> (or restart <code>monitor serve</code>).
-            {#if info.hook_ask}Now: <code>hook.ask: {info.hook_ask}</code>, timeout {info.ask_timeout_s}s.{/if}
-            With <code>web</code>, a waiting call shows here, in a desktop notification and on the phone; answer wherever is handy.
+            It applies from the next call, no restart. If calls wait less than 2 minutes, it also sets the wait to 10 minutes, to
+            leave time to answer from the phone (<code>--timeout 5m</code> picks another; no answer means deny).
+            Once a bot is paired, the <strong>Approve in</strong> switch at the top of every page does the same with one click.
+            {#if info.hook_ask}Now: <strong>{info.hook_ask === 'web' ? 'the monitor asks' : "Claude Code's prompt"}</strong>{#if info.hook_ask === 'web'}, calls wait {Math.round((info.ask_timeout_s || 60) / 60)} min{/if}.{/if}
           </p>
+        </li>
+        <li class="sub" data-step="3b">
+          <h3>Back to the terminal</h3>
+          <p>To answer in Claude Code's own prompt again, for example while you sit at the computer:</p>
+          <Code text={`monitor hook ask claude`} />
+          <p>The bot stays paired, so switching back to the phone later is one command (or one click) again.</p>
         </li>
         <li>
           <h3>Try it</h3>
@@ -323,7 +328,12 @@ monitor telegram status    # the pairing, and what still keeps calls off the pho
         <li>The web UI and the terminal can still answer; the first answer counts. Send <code>/pending</code> to the bot to get the waiting calls again.</li>
         <li><strong>Only you:</strong> a button counts only from the paired user in the paired chat, and each carries a signature made with a
           secret kept with the token in <code>~/.monitor/telegram.json</code> (mode 600). Messages from anyone else get no answer.</li>
-        <li>A call that would change the monitor itself can only be <strong>denied</strong> from the phone; approve those at the computer.</li>
+        <li>
+          A call that would change the monitor itself (its policy, settings, hooks or service) gets only <strong>Deny</strong> on the
+          phone, so a slip of the thumb cannot turn the monitor off. To approve those from the phone too, once each as here:
+          <Code text={`monitor telegram self-protection on`} />
+          They are never remembered; <code>monitor telegram self-protection off</code> goes back to deny only.
+        </li>
         <li>Nothing listens for Telegram: the monitor asks Telegram for the answers, so it stays reachable only from this machine.</li>
         <li>Messages pass through Telegram's servers (bot chats are not end-to-end encrypted). <code>monitor telegram off</code> forgets the bot.</li>
       </ul>

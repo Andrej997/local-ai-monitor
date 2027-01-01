@@ -9,8 +9,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -211,8 +214,8 @@ func (s *session) announce(ctx context.Context, a sqlite.Approval) {
 		return
 	}
 	head := headText(a)
-	text := pendingText(a, head, !s.cfg.HideArgs, s.b.now())
-	rows := [][]Button{buttons(s.cfg.Secret, a)}
+	text := pendingText(a, head, !s.cfg.HideArgs, s.cfg.AllowProtected, s.b.now())
+	rows := [][]Button{buttons(s.cfg.Secret, a, s.cfg.AllowProtected)}
 	c, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	id, err := s.send(c, text, rows)
@@ -400,7 +403,7 @@ func (s *session) decide(ctx context.Context, act, id string) (string, error) {
 	case actDeny:
 		state = sqlite.ApprovalDenied
 	case actAllow, actHour:
-		if a.Rule == policy.ProtectRule {
+		if a.Rule == policy.ProtectRule && !s.cfg.AllowProtected {
 			return "", errors.New("this call would change the monitor itself: approve it on the computer")
 		}
 		if act == actHour {
@@ -466,11 +469,16 @@ func verify(secret, d string) (act, id string, ok bool) {
 }
 
 // buttons are the answers a request can get from the phone. A call that
-// would change the monitor itself can only be denied there.
-func buttons(secret string, a sqlite.Approval) []Button {
+// would change the monitor itself can only be denied there, unless the
+// developer allowed approving those from the phone; even then it is never
+// remembered (no "Allow 1h"), as in the web UI.
+func buttons(secret string, a sqlite.Approval, allowProtected bool) []Button {
 	deny := Button{Text: "Deny", Data: data(secret, actDeny, a.ID)}
 	if a.Rule == policy.ProtectRule {
-		return []Button{deny}
+		if !allowProtected {
+			return []Button{deny}
+		}
+		return []Button{{Text: "Allow once", Data: data(secret, actAllow, a.ID)}, deny}
 	}
 	row := []Button{{Text: "Allow", Data: data(secret, actAllow, a.ID)}}
 	if a.Rule != "" {
@@ -489,20 +497,78 @@ func headText(a sqlite.Approval) string {
 	return head
 }
 
-func pendingText(a sqlite.Approval, head string, args bool, now time.Time) string {
+func pendingText(a sqlite.Approval, head string, args, allowProtected bool, now time.Time) string {
 	var b strings.Builder
 	b.WriteString("Approval needed\n")
 	b.WriteString(head)
 	if args && a.ArgsPreview != "" {
 		b.WriteString("\n\nArguments (redacted):\n")
-		b.WriteString(clip(a.ArgsPreview, argsMax))
+		b.WriteString(clip(argsText(a.ArgsPreview), argsMax))
 	}
-	left := a.Expires.Sub(now).Round(time.Second)
-	fmt.Fprintf(&b, "\n\nWaits until %s (%s). No answer means deny.", a.Expires.Local().Format("15:04:05"), left)
+	fmt.Fprintf(&b, "\n\nWaits until %s (%s). No answer means deny.", a.Expires.Local().Format("15:04:05"), waitText(a.Expires.Sub(now)))
 	if a.Rule == policy.ProtectRule {
-		b.WriteString("\nThis call would change the monitor itself: it can be approved only on the computer.")
+		if allowProtected {
+			b.WriteString("\nWarning: this call would change the monitor itself (its policy, settings, hooks or service). Allow it only if you expect it.")
+		} else {
+			b.WriteString("\nThis call would change the monitor itself: it can be approved only on the computer.")
+		}
 	}
 	return b.String()
+}
+
+// argsFirst are the arguments shown first: what the call is for, then what
+// it does.
+var argsFirst = []string{"description", "command", "file_path", "notebook_path", "path", "url", "query"}
+
+// argsText shows the arguments as text to read on a phone: one argument per
+// line, text values as they are (a command with its line breaks, no JSON
+// escapes), other values as compact JSON. Arguments that are not a JSON
+// object (or were cut short when stored) are shown as they are.
+func argsText(preview string) string {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(preview), &m); err != nil || len(m) == 0 {
+		return preview
+	}
+	keys := make([]string, 0, len(m))
+	for _, k := range argsFirst {
+		if _, ok := m[k]; ok {
+			keys = append(keys, k)
+		}
+	}
+	rest := make([]string, 0, len(m))
+	for k := range m {
+		if !slices.Contains(argsFirst, k) {
+			rest = append(rest, k)
+		}
+	}
+	sort.Strings(rest)
+	keys = append(keys, rest...)
+	var b strings.Builder
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		switch v := m[k].(type) {
+		case string:
+			if strings.Contains(v, "\n") || len(v) > 60 {
+				b.WriteString(k + ":\n" + v)
+			} else {
+				b.WriteString(k + ": " + v)
+			}
+		default:
+			j, _ := json.Marshal(v)
+			b.WriteString(k + ": " + string(j))
+		}
+	}
+	return b.String()
+}
+
+// waitText is a wait as people say it: "10 min", "45 s".
+func waitText(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%d s", int(d.Round(time.Second)/time.Second))
+	}
+	return fmt.Sprintf("%d min", int(d.Round(time.Minute)/time.Minute))
 }
 
 func outcomeText(a sqlite.Approval) string {

@@ -32,15 +32,21 @@ call then arrives in that chat with Allow / Allow 1h / Deny buttons.
 
   setup   pair a bot and your chat (token: prompt, or MONITOR_TELEGRAM_TOKEN)
           --hide-args  leave the call's (redacted) arguments out of messages
+          --allow-self-protection  see self-protection below
   status  show the paired bot and whether Claude Code calls can be answered
   test    send a test message
   off     forget the bot and the chat
+  self-protection [on | off]
+          calls that would change the monitor itself: off (the default)
+          means they can only be denied from the phone; on adds Allow
+          once, as in the web UI (never remembered)
 
 Messages pass through Telegram's servers. Only the paired user's buttons in
 the paired chat count, each signed with a secret kept in telegram.json.
 Calls that would change the monitor itself can only be denied from the
-phone. Claude Code calls reach the phone only with hook.ask: web in
-config.yaml; a longer ask.timeout (up to 10m) leaves time to answer.
+phone, unless "monitor telegram self-protection on". Claude Code calls reach the phone only after "monitor hook ask web"
+(or the switch in the web UI's header); "monitor hook ask claude" goes back
+to Claude Code's own prompt.
 `
 
 func runTelegram(args []string) int {
@@ -57,6 +63,8 @@ func runTelegram(args []string) int {
 		return telegramTest()
 	case "off":
 		return telegramOff()
+	case "self-protection":
+		return telegramSelfProtection(args[1:])
 	case "help", "-h", "--help":
 		fmt.Print(telegramUsage)
 		return 0
@@ -72,6 +80,7 @@ func telegramClient(token string) *telegram.Client {
 func telegramSetup(args []string) int {
 	fs := flag.NewFlagSet("telegram setup", flag.ContinueOnError)
 	hide := fs.Bool("hide-args", false, "leave the call's arguments out of the messages")
+	allowProt := fs.Bool("allow-self-protection", false, "also approve calls that would change the monitor itself from the phone")
 	wait := fs.Duration("wait", 5*time.Minute, "how long to wait for the pairing code")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -164,7 +173,7 @@ func telegramSetup(args []string) int {
 	cancel()
 
 	cfg := &telegram.Config{Token: token, Bot: me.Username, ChatID: chat, UserID: user,
-		Secret: telegram.NewSecret(), Paired: time.Now().UTC(), HideArgs: *hide}
+		Secret: telegram.NewSecret(), Paired: time.Now().UTC(), HideArgs: *hide, AllowProtected: *allowProt}
 	if err := telegram.Save(path, cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "cannot save the pairing:", err)
 		return 1
@@ -184,16 +193,15 @@ func telegramHints() {
 		return
 	}
 	if s.HookAsk != config.AskInWeb {
-		fmt.Printf(`
-Claude Code calls are asked in Claude Code's own prompt (hook.ask: claude),
-which the phone cannot answer. To answer them in Telegram, put this in
-%s and run "monitor service restart":
-  hook: { ask: web }
-  ask: { timeout: 10m }
-`, config.SettingsPath())
-	} else if s.AskTimeout < 2*time.Minute {
-		fmt.Printf("\nCalls wait %s for an answer. To leave time to reach the phone, set ask: { timeout: 10m } in %s.\n",
-			s.AskTimeout, config.SettingsPath())
+		fmt.Print(`
+Claude Code calls are asked in Claude Code's own prompt, which the phone
+cannot answer. To answer them in Telegram (and the web UI), run:
+  monitor hook ask web
+It applies to the next call; "monitor hook ask claude" switches back. The
+switch in the web UI's header does the same.
+`)
+	} else if s.AskTimeout < minPhoneWait {
+		fmt.Printf("\nCalls wait %s for an answer. To leave time to reach the phone: monitor hook ask web --timeout 10m\n", s.AskTimeout)
 	}
 }
 
@@ -211,7 +219,12 @@ func telegramStatus() int {
 	if c.HideArgs {
 		args = "hidden"
 	}
-	fmt.Printf("Bot:       @%s\nChat:      %d (paired %s)\nArguments: %s\n", c.Bot, c.ChatID, c.Paired.Local().Format("Jan 2 2006 15:04"), args)
+	prot := "can only be denied from the phone"
+	if c.AllowProtected {
+		prot = "can be approved from the phone too (once each)"
+	}
+	fmt.Printf("Bot:       @%s\nChat:      %d (paired %s)\nArguments: %s\nSelf-protection calls: %s\n",
+		c.Bot, c.ChatID, c.Paired.Local().Format("Jan 2 2006 15:04"), args, prot)
 	if st, err := sqlite.Open(config.DBPath()); err == nil {
 		running := approval.ServeRunning(context.Background(), st, time.Now())
 		st.Close()
@@ -222,6 +235,50 @@ func telegramStatus() int {
 		}
 	}
 	telegramHints()
+	return 0
+}
+
+// telegramSelfProtection says whether calls that would change the monitor
+// itself can be approved from the phone: on, or off (deny only).
+func telegramSelfProtection(args []string) int {
+	path := telegram.Path()
+	c, err := telegram.Load(path)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if c == nil {
+		fmt.Fprintln(os.Stderr, "Telegram is not set up: monitor telegram setup")
+		return 1
+	}
+	if len(args) == 0 {
+		if c.AllowProtected {
+			fmt.Println("on: calls that would change the monitor itself can be approved from the phone (once each)")
+		} else {
+			fmt.Println("off: calls that would change the monitor itself can only be denied from the phone")
+		}
+		return 0
+	}
+	switch args[0] {
+	case "on":
+		c.AllowProtected = true
+	case "off":
+		c.AllowProtected = false
+	default:
+		fmt.Fprintln(os.Stderr, "usage: monitor telegram self-protection [on | off]")
+		return 2
+	}
+	if err := telegram.Save(path, c); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if c.AllowProtected {
+		fmt.Println("On: calls that would change the monitor itself (its policy, settings, hooks or service) now have Allow once on the phone too.")
+		fmt.Println("They are never remembered. \"monitor telegram self-protection off\" goes back to deny only.")
+	} else {
+		fmt.Println("Off: calls that would change the monitor itself can only be denied from the phone.")
+	}
+	fmt.Println("monitor serve picks it up within a few seconds.")
 	return 0
 }
 

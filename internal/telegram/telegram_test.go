@@ -411,3 +411,56 @@ func (b *Bot) cfgSecret(t *testing.T) string {
 	}
 	return c.Secret
 }
+
+func TestArgsText(t *testing.T) {
+	got := argsText(`{"command":"cd \"/tmp/x\"; make\nmake test","description":"Build and test","timeout":120000}`)
+	want := "description: Build and test\ncommand:\ncd \"/tmp/x\"; make\nmake test\ntimeout: 120000"
+	if got != want {
+		t.Errorf("Bash:\n got %q\nwant %q", got, want)
+	}
+	if got := argsText(`{"file_path":"/a/b.go","old_string":"x","new_string":"y"}`); got != "file_path: /a/b.go\nnew_string: y\nold_string: x" {
+		t.Errorf("Edit: %q", got)
+	}
+	for _, raw := range []string{`{"command":"cut sh…[truncated`, `["a"]`, `plain text`, `{}`} {
+		if got := argsText(raw); got != raw {
+			t.Errorf("argsText(%q) = %q, want it unchanged", raw, got)
+		}
+	}
+	if w := waitText(10*time.Minute - 300*time.Millisecond); w != "10 min" {
+		t.Errorf("waitText: %q", w)
+	}
+	if w := waitText(45 * time.Second); w != "45 s" {
+		t.Errorf("waitText: %q", w)
+	}
+}
+
+func TestProtectionAllowedFromPhone(t *testing.T) {
+	r := setup(t)
+	c, _ := Load(r.bot.Path)
+	c.AllowProtected = true
+	if err := Save(r.bot.Path, c); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond) // the bot reads the new configuration
+	a := r.request(t, policy.ProtectRule, `{"command":"monitor hook uninstall"}`)
+	r.bot.Pending(a)
+	m := r.sent(t, 1)
+	b := buttonsOf(m)
+	if len(b) != 2 || b["Allow once"] == "" || b["Deny"] == "" {
+		t.Fatalf("buttons: %v", b)
+	}
+	if text := m.body["text"].(string); !strings.Contains(text, "Warning: this call would change the monitor itself") {
+		t.Errorf("text: %s", text)
+	}
+	// Remembering it is refused even with a correctly signed button.
+	r.press(user, chat, 1, data(c.Secret, actHour, a.ID))
+	waitFor(t, "an answer", func() bool { return len(r.api.find("answerCallbackQuery")) >= 1 })
+	if st := r.state(t, a.ID).State; st != sqlite.ApprovalPending {
+		t.Fatalf("a self-protection call was remembered: %s", st)
+	}
+	r.press(user, chat, 1, b["Allow once"])
+	waitFor(t, "approval", func() bool { return r.state(t, a.ID).State == sqlite.ApprovalApproved })
+	if gs, _ := r.st.Grants(context.Background(), time.Now()); len(gs) != 0 {
+		t.Errorf("grants: %v", gs)
+	}
+}
