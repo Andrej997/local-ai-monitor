@@ -59,6 +59,7 @@ type Info struct {
 	Retention        string   `json:"retention"`
 	OTLPEndpoint     string   `json:"otlp_endpoint,omitempty"`
 	AskTimeoutS      int      `json:"ask_timeout_s"`
+	HookAsk          string   `json:"hook_ask"` // claude | web: where Claude Code calls under an ask rule are answered
 	InjectionScan    bool     `json:"injection_scan"`
 	InjectionWarn    bool     `json:"injection_warn"`
 	SelfProtection   bool     `json:"self_protection"`
@@ -73,8 +74,10 @@ type Server struct {
 	Info    Info
 	Remotes func() []string // remote servers configured in servers.yaml
 	Token   string          // required to decide approvals; handed to the UI by /status
-	Logf    func(string, ...any)
-	Now     func() time.Time
+	// Telegram returns the paired bot's username, or "" (see internal/telegram).
+	Telegram func() string
+	Logf     func(string, ...any)
+	Now      func() time.Time
 
 	// Extensions (pkg/ext); nil fields use the defaults.
 	Auth  ext.AuthProvider
@@ -859,6 +862,10 @@ func (s *Server) suggest(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	p := s.Policy()
+	telegramBot := ""
+	if s.Telegram != nil {
+		telegramBot = s.Telegram()
+	}
 	var remotes []string
 	if s.Remotes != nil {
 		remotes = s.Remotes()
@@ -877,6 +884,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"token":           s.Token,
 		"build":           s.Build,
 		"principal":       PrincipalFrom(r.Context()).Name,
+		"telegram":        telegramBot,
 	})
 }
 

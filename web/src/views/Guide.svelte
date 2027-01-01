@@ -4,6 +4,8 @@
   import { get } from '../lib/api.js';
   import StatusBadge from '../lib/StatusBadge.svelte';
   import Icon from '../lib/Icon.svelte';
+  import Code from '../lib/Code.svelte';
+  import CopyButton from '../lib/CopyButton.svelte';
 
   // Live values (paths, settings) so the guide describes this install.
   let status = $state(null);
@@ -21,6 +23,7 @@
     ['screens', 'The screens'],
     ['statuses', 'Statuses'],
     ['policy', 'Policy rules'],
+    ['phone', 'Approve from your phone'],
     ['injection', 'Prompt injection'],
     ['flow', 'Data flow'],
     ['content', 'What is stored'],
@@ -98,19 +101,19 @@
       <ol class="steps">
         <li>
           <h3>Start the monitor</h3>
-          <pre>monitor serve</pre>
+          <Code text={`monitor serve`} />
           <p>Then open <code>http://{addr}/</code>. This page is it.</p>
         </li>
         <li>
           <h3>Connect your agent</h3>
-          <pre>monitor hook install        # every Claude Code tool call
+          <Code text={`monitor hook install        # every Claude Code tool call
 monitor install --dry-run   # MCP servers in client configs (drop --dry-run to apply)
-eval "$(monitor env)"       # LLM calls from agents started in this shell</pre>
+eval "$(monitor env)"       # LLM calls from agents started in this shell`} />
           <p>Restart the client afterwards. Any one of the three is enough to start.</p>
         </li>
         <li>
           <h3>Watch, then decide what to block</h3>
-          <pre>monitor policy init</pre>
+          <Code text={`monitor policy init`} />
           <p>
             The starter policy is in <strong>dry-run</strong> mode: nothing is blocked, and calls a rule would stop show as
             <em>Would block</em>. When the rules look right, set <code>mode: enforce</code>.
@@ -259,6 +262,73 @@ rules:
       </ul>
     </section>
 
+    <section id="g-phone">
+      <h2>Approve from your phone</h2>
+      <p>
+        A call under an <code>ask</code> rule waits for your answer. With a Telegram bot it also arrives on your phone, with
+        <strong>Allow</strong>, <strong>Allow 1h</strong> and <strong>Deny</strong> buttons, so the agent does not stand still
+        while you are away from the computer.
+      </p>
+      {#if status}
+        {#if status.telegram}
+          <div class="banner"><Icon kind="ok" /><div>Paired with <strong>@{status.telegram}</strong>.
+            {#if info.hook_ask !== 'web'}Claude Code calls still ask in Claude Code's own prompt: do step 3.{/if}</div></div>
+        {:else}
+          <div class="banner warn"><Icon kind="ask" /><div>No bot is paired yet: follow the steps below.</div></div>
+        {/if}
+      {/if}
+      <ol class="steps">
+        <li>
+          <h3>Make a bot</h3>
+          <p>
+            In Telegram, open <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">@BotFather</a>, send
+            <code>/newbot</code>, give it a name and a username that ends in <code>bot</code>. BotFather answers with the bot's
+            token (<code>123456789:AA…</code>): copy it. The bot is yours; nobody else needs to know it exists.
+          </p>
+        </li>
+        <li>
+          <h3>Pair it with your chat</h3>
+          <Code text={`monitor telegram setup`} />
+          <p>
+            Paste the token when asked (it is not shown). The command prints a link and a one-time code: open the link on the
+            phone and press <strong>Start</strong>, or send the bot the code. That pairs your private chat with this computer,
+            and the bot says so. <code>--hide-args</code> leaves the call's arguments out of the messages.
+          </p>
+        </li>
+        <li>
+          <h3>Let the monitor ask, and give yourself time</h3>
+          <p>
+            Claude Code normally asks in its own prompt, which the phone cannot answer. Put this in
+            <code class="mono">{info.config_path || '~/.monitor/config.yaml'}</code>:
+          </p>
+          <Code kind="file" text={`hook:
+  ask: web        # Claude Code calls wait for the monitor's answer
+ask:
+  timeout: 10m    # how long a call waits (5s to 10m); no answer means deny`} />
+          <p>
+            Then <code>monitor service restart</code> (or restart <code>monitor serve</code>).
+            {#if info.hook_ask}Now: <code>hook.ask: {info.hook_ask}</code>, timeout {info.ask_timeout_s}s.{/if}
+            With <code>web</code>, a waiting call shows here, in a desktop notification and on the phone; answer wherever is handy.
+          </p>
+        </li>
+        <li>
+          <h3>Try it</h3>
+          <Code text={`monitor telegram test      # a test message
+monitor telegram status    # the pairing, and what still keeps calls off the phone`} />
+        </li>
+      </ol>
+      <ul class="bullets">
+        <li>Each message says who wants to run what, the rule, the arguments (secrets redacted) and until when it waits.
+          <strong>Allow 1h</strong> also remembers the approval for an hour. After an answer, from anywhere, the message shows how the call ended.</li>
+        <li>The web UI and the terminal can still answer; the first answer counts. Send <code>/pending</code> to the bot to get the waiting calls again.</li>
+        <li><strong>Only you:</strong> a button counts only from the paired user in the paired chat, and each carries a signature made with a
+          secret kept with the token in <code>~/.monitor/telegram.json</code> (mode 600). Messages from anyone else get no answer.</li>
+        <li>A call that would change the monitor itself can only be <strong>denied</strong> from the phone; approve those at the computer.</li>
+        <li>Nothing listens for Telegram: the monitor asks Telegram for the answers, so it stays reachable only from this machine.</li>
+        <li>Messages pass through Telegram's servers (bot chats are not end-to-end encrypted). <code>monitor telegram off</code> forgets the bot.</li>
+      </ul>
+    </section>
+
     <section id="g-injection">
       <h2>Prompt injection</h2>
       <p>
@@ -348,9 +418,9 @@ rules:
         language.{#if status && info.redact_categories} In use: <strong>{(info.redact_languages || []).join(', ')}</strong>.{:else if status} Special categories are off on this install.{/if}
         Add a language by copying a built-in pack and translating the words:
       </p>
-      <pre>monitor redact --show en > ~/.monitor/redact/de.yaml   # start from the English pack
+      <Code text={`monitor redact --show en > ~/.monitor/redact/de.yaml   # start from the English pack
 monitor redact --list                                  # see which packs are loaded
-monitor redact "Sie ist Jüdin und hat Diabetes"        # try it before relying on it</pre>
+monitor redact "Sie ist Jüdin und hat Diabetes"        # try it before relying on it`} />
       <p class="muted">
         Names, addresses and other free text are not recognized. Redaction applies to what the monitor stores; the agent and the
         model still receive the original request.
@@ -360,10 +430,13 @@ monitor redact "Sie ist Jüdin und hat Diabetes"        # try it before relying 
     <section id="g-commands">
       <h2>Commands</h2>
       <div class="table-wrap">
-        <table class="grid">
+        <table class="grid commands">
           <tbody>
             {#each commands as [cmd, text, example]}
-              <tr><td class="mono cmd">{cmd}</td><td>{text}{#if example}<br /><code class="example">{example}</code>{/if}</td></tr>
+              <tr>
+                <td class="mono cmd">{cmd}{#if !cmd.includes('…')}<CopyButton value={cmd} label="Copy command" tone="light" />{/if}</td>
+                <td>{text}{#if example}<br /><span class="example-row"><code class="example">{example}</code><CopyButton value={example} label="Copy example" tone="light" /></span>{/if}</td>
+              </tr>
             {/each}
           </tbody>
         </table>
@@ -402,7 +475,7 @@ self_protection: true         # ask before an agent changes the monitor itself</
         <li>The monitor protects against an agent's <strong>mistakes</strong>, not against one that sets out to get around it: an agent with a shell runs as you. Self-protection catches the plain attempts to change the policy or remove the hook, not an obfuscated command.</li>
         <li>If the Claude Code hook itself crashes, Claude Code lets the call through. An invalid policy is still answered with a deny.</li>
         <li>Claude Desktop cannot send its model calls through the monitor, so only its MCP layer is visible.</li>
-        <li>Data stays on this machine (apart from OpenTelemetry export, if you set one up, which never includes content). The UI and API accept local requests only.</li>
+        <li>Data stays on this machine, apart from OpenTelemetry export (if you set one up, never with content) and the approval messages of a paired Telegram bot. The UI and API accept local requests only.</li>
       </ul>
     </section>
   </div>

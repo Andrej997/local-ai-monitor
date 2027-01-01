@@ -128,6 +128,20 @@ func TestContentEndpoint(t *testing.T) {
 	}
 }
 
+func TestStatusTelegram(t *testing.T) {
+	s, _, srv := newServer(t)
+	s.Info.HookAsk = "web"
+	_, body := do(t, "GET", srv.URL+"/api/v1/status", "", nil)
+	if !strings.Contains(body, `"telegram":""`) || !strings.Contains(body, `"hook_ask":"web"`) {
+		t.Fatalf("status without a bot: %s", body)
+	}
+	s.Telegram = func() string { return "dev_bot" }
+	_, body = do(t, "GET", srv.URL+"/api/v1/status", "", nil)
+	if !strings.Contains(body, `"telegram":"dev_bot"`) {
+		t.Fatalf("status with a bot: %s", body)
+	}
+}
+
 type headerAuth struct{}
 
 func (headerAuth) Authenticate(r *http.Request) (ext.Principal, error) {

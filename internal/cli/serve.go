@@ -186,16 +186,22 @@ func runServe(args []string) int {
 			MaxContentBytes: settings.MaxContentBytes, RedactCategories: settings.SensitiveCategories,
 			RedactLanguages: redact.ActiveLanguages(),
 			Retention:       config.FormatRetention(settings.Retention), OTLPEndpoint: otlpURL,
-			AskTimeoutS:   int(settings.AskTimeout.Seconds()),
+			AskTimeoutS: int(settings.AskTimeout.Seconds()), HookAsk: settings.HookAsk,
 			InjectionScan: settings.InjectionScan, InjectionWarn: settings.InjectionWarn,
 			SelfProtection: settings.SelfProtection, MaskSecrets: settings.MaskSecrets,
 			ResolveDestIP: settings.ResolveDestIP,
 		},
 		Remotes: registry.Names,
 		Token:   newToken(),
-		Logf:    logf,
-		Auth:    exts.Auth,
-		Authz:   exts.Authz,
+		Telegram: func() string {
+			if c, _ := telegram.Load(telegram.Path()); c != nil {
+				return c.Bot
+			}
+			return ""
+		},
+		Logf:  logf,
+		Auth:  exts.Auth,
+		Authz: exts.Authz,
 		Audit: func(e ext.AuditEvent) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
