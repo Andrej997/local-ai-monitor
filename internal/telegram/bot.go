@@ -501,6 +501,9 @@ func pendingText(a sqlite.Approval, head string, args, allowProtected bool, now 
 	var b strings.Builder
 	b.WriteString("Approval needed\n")
 	b.WriteString(head)
+	if args && a.Detail != "" {
+		b.WriteString("\nWhy: " + a.Detail)
+	}
 	if args && a.ArgsPreview != "" {
 		b.WriteString("\n\nArguments (redacted):\n")
 		b.WriteString(clip(argsText(a.ArgsPreview), argsMax))

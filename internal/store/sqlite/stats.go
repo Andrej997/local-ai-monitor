@@ -191,20 +191,23 @@ type RuleHit struct {
 	WouldBlock int64
 	Asked      int64 // ask rules: calls held for approval
 	Approved   int64
+	Allowed    int64 // allow rules and the default
+	WouldAsk   int64 // ask rules in dry-run: recorded, never held
 	Last       time.Time
 }
 
-// RuleHits counts denies and asks per rule name ("" is the default action).
-// Spans of ask rules in dry-run (never held) are not counted.
+// RuleHits counts the decisions per rule name ("" is the default action).
 func (s *Store) RuleHits(ctx context.Context) (map[string]RuleHit, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT policy_rule,
 			COALESCE(SUM(policy_action = 'deny' AND status = 'blocked'), 0),
 			COALESCE(SUM(`+wouldBlockSQL+`), 0),
-			COALESCE(SUM(policy_action = 'ask'), 0),
+			COALESCE(SUM(policy_action = 'ask' AND policy_enforced = 1), 0),
 			COALESCE(SUM(policy_action = 'ask' AND json_extract(attrs, '$.approval') IN ('approved', 'granted')), 0),
+			COALESCE(SUM(policy_action = 'allow'), 0),
+			COALESCE(SUM(policy_action = 'ask' AND policy_enforced = 0), 0),
 			MAX(start_ns)
-		FROM spans WHERE tenant_id = ? AND (policy_action = 'deny' OR (policy_action = 'ask' AND policy_enforced = 1))
+		FROM spans WHERE tenant_id = ? AND policy_action != ''
 		GROUP BY policy_rule`, event.DefaultTenant)
 	if err != nil {
 		return nil, err
@@ -215,7 +218,7 @@ func (s *Store) RuleHits(ctx context.Context) (map[string]RuleHit, error) {
 		var name string
 		var h RuleHit
 		var last int64
-		if err := rows.Scan(&name, &h.Blocked, &h.WouldBlock, &h.Asked, &h.Approved, &last); err != nil {
+		if err := rows.Scan(&name, &h.Blocked, &h.WouldBlock, &h.Asked, &h.Approved, &h.Allowed, &h.WouldAsk, &last); err != nil {
 			return nil, err
 		}
 		h.Last = time.Unix(0, last)

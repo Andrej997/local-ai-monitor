@@ -61,7 +61,7 @@
       {#if s.tools.length === 0}
         <p class="note">No tools.</p>
       {:else}
-        <div style="overflow:auto">
+        <div class="scroll-x">
           <table class="grid">
             <thead>
               <tr>

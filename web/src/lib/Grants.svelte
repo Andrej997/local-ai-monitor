@@ -48,7 +48,7 @@
 </script>
 
 <section class="card grants">
-  <div class="card-head"><h3>Remembered approvals</h3></div>
+  <div class="card-head"><h2>Remembered approvals</h2></div>
   <div class="sim-body">
   <p class="muted">
     Calls under an <strong>ask</strong> rule that you chose not to be asked about again, for a session or a few hours
@@ -65,7 +65,7 @@
             <td class="mono">{call(g)}</td>
             <td>
               {g.session ? 'this session' : 'all sessions'}{#if g.path}, under <span class="mono">{g.path}</span>{/if}
-              <span class="muted">· {g.source === 'terminal' ? 'from the terminal' : 'from the web UI'}</span>
+              <span class="muted">· {{ terminal: 'from the terminal', telegram: 'from the phone' }[g.source] ?? 'from the web UI'}</span>
             </td>
             <td class="time">{until(g.expires)}</td>
             <td class="tnum">{g.uses}×{#if g.last_used} <span class="muted">(last {fmtTime(g.last_used)})</span>{/if}</td>

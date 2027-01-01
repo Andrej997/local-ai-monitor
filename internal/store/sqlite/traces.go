@@ -29,6 +29,7 @@ type TraceSummary struct {
 	Models       []string
 	Servers      []string
 	Clients      []string
+	Cwd          string // working directory of its first Claude Code call, or ""
 }
 
 // Traces returns the most recently active traces that contain at least one
@@ -38,7 +39,10 @@ func (s *Store) Traces(ctx context.Context, since time.Time, limit int) ([]Trace
 		limit = 100
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT trace_id, MIN(start_ns), MAX(start_ns + duration_ns), COUNT(*),
+		SELECT t.*, COALESCE((SELECT json_extract(c.attrs, '$.cwd') FROM spans c
+			WHERE c.tenant_id = ? AND c.trace_id = t.trace_id AND c.attrs LIKE '%"cwd"%'
+			ORDER BY c.start_ns LIMIT 1), '')
+		FROM (SELECT trace_id, MIN(start_ns), MAX(start_ns + duration_ns), COUNT(*),
 		       COALESCE(SUM(kind LIKE 'llm.%'), 0),
 		       COALESCE(SUM(kind IN ('mcp.tool_call', 'tool.call')), 0),
 		       COALESCE(SUM(status = 'blocked'), 0),
@@ -54,7 +58,7 @@ func (s *Store) Traces(ctx context.Context, since time.Time, limit int) ([]Trace
 		GROUP BY trace_id
 		HAVING SUM(kind IN ('llm.chat', 'llm.request', 'mcp.tool_call', 'tool.call', 'mcp.resource')) > 0
 		ORDER BY MAX(start_ns) DESC
-		LIMIT ?`, event.DefaultTenant, since.UnixNano(), limit)
+		LIMIT ?) t`, event.DefaultTenant, event.DefaultTenant, since.UnixNano(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +70,7 @@ func (s *Store) Traces(ctx context.Context, since time.Time, limit int) ([]Trace
 		var models, servers, clients string
 		if err := rows.Scan(&t.TraceID, &start, &end, &t.Spans, &t.LLMCalls, &t.ToolCalls,
 			&t.Blocked, &t.WouldBlock, &t.Errors, &t.InputTokens, &t.OutputTokens,
-			&models, &servers, &clients); err != nil {
+			&models, &servers, &clients, &t.Cwd); err != nil {
 			return nil, err
 		}
 		t.Start, t.End = time.Unix(0, start), time.Unix(0, end)

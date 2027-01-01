@@ -148,7 +148,8 @@ func (c Condition) evalNote(r Request) (holds, known bool, note string) {
 			}
 		}
 		if len(kinds) > 0 {
-			note = "the arguments contain a secret: " + strings.Join(kinds, ", ")
+			// Not "a secret: kind", which redaction takes for a secret and its value.
+			note = "the arguments contain a secret (" + strings.Join(kinds, ", ") + ")"
 		}
 		if c.negated() {
 			return len(kinds) == 0, true, ""

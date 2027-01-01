@@ -1,6 +1,7 @@
 <!-- Copyright (c) 2026 Andrej Kaločanj Mohači
      SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import { tick } from 'svelte';
   import StatusBadge from './StatusBadge.svelte';
   import Redacted from './Redacted.svelte';
   import Icon from './Icon.svelte';
@@ -13,6 +14,9 @@
   // inPath: the drawer is opened from the request path view, so no link back to it.
   // onselect(span): open another call in this drawer (from "Why this call").
   let { span, onclose, inPath = false, onselect = null } = $props();
+
+  // The same call is a new object when its row is updated; the id is not.
+  let spanId = $derived(span.span_id);
 
   // What a file-editing call changed (GET /spans/{id}/changes).
   let diff = $state(null);
@@ -27,11 +31,35 @@
   // Special categories are redacted too (capture.sensitive_categories).
   const categories = infoOf().redact_categories ?? true;
 
+  // The drawer takes the keyboard focus, keeps it while open, and gives it
+  // back to the row it was opened from.
+  let drawer = $state(null);
+  let heading = $state(null);
+  const opener = document.activeElement;
+  $effect(() => () => opener?.isConnected && opener.focus({ preventScroll: true }));
   $effect(() => {
-    const onKey = (e) => e.key === 'Escape' && onclose();
-    addEventListener('keydown', onKey);
-    return () => removeEventListener('keydown', onKey);
+    void spanId; // another call opened in the drawer starts at its top
+    heading?.focus({ preventScroll: true });
+    drawer?.scrollTo(0, 0);
   });
+  // The button that opens a form goes away: its heading takes the focus.
+  async function focusOn(id) {
+    await tick();
+    document.getElementById(id)?.focus();
+  }
+  function onKey(e) {
+    if (e.key === 'Escape') return onclose();
+    if (e.key !== 'Tab' || !drawer) return;
+    // The bar about waiting approvals stays reachable.
+    const all = [...drawer.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex="0"]'), ...document.querySelectorAll('.wait-bar button')]
+      .filter((el) => !el.disabled && el.getClientRects().length);
+    const i = all.indexOf(document.activeElement);
+    const to = e.shiftKey ? (i <= 0 ? all.length - 1 : i - 1) : i === all.length - 1 ? 0 : i < 0 ? 0 : i + 1;
+    // A group of radio buttons is one stop: let the browser move inside the drawer.
+    if (i > 0 && i < all.length - 1 && drawer.contains(all[to])) return;
+    e.preventDefault();
+    all[to]?.focus();
+  }
 
   // Attributes shown in their own form, or not useful to read raw.
   const special = new Set(['tool_calls', 'tool_results', 'stop_reason', 'user_agent', 'approval', 'approval_wait_ms', 'source', 'injection', 'injection_match', 'injection_warned', 'taint', 'taint_source', 'dest', 'secrets', 'secrets_masked', 'ran', 'steps', 'dest_ip', 'dest_ip_via', 'dest_ip_dns', 'grant']);
@@ -75,8 +103,12 @@
   // Captured content (only with capture.tools / capture.prompts).
   let content = $state(null);
   let contentError = $state('');
+  let contentOf = '';
   $effect(() => {
-    content = null;
+    // An update of the same call (its result arrived) keeps what is shown
+    // until the new copy is here.
+    if (contentOf !== span.span_id) content = null;
+    contentOf = span.span_id;
     contentError = '';
     if (!span.has_content) return;
     const id = span.span_id;
@@ -108,7 +140,8 @@
   let remembered = $state(null); // the grant made here
   let rememberError = $state('');
   $effect(() => {
-    span.span_id;
+    void spanId;
+    building = false;
     remembering = false;
     remembered = null;
     rememberError = '';
@@ -170,11 +203,12 @@
   const mono = new Set(['Session', 'Arguments hash', 'Tool', 'Resource', 'Method', 'Model', 'tool use id', 'request id', 'response id', 'api key']);
 </script>
 
+<svelte:window onkeydown={onKey} onclosedetails={onclose} />
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="scrim" onclick={onclose}></div>
-<div class="drawer" role="dialog" aria-modal="true" aria-label="Request details">
+<div class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" bind:this={drawer}>
   <header>
-    <h2>{span.tool || span.resource || span.model || span.method}</h2>
+    <h2 id="drawer-title" tabindex="-1" bind:this={heading}>{span.tool || span.resource || span.model || span.method}</h2>
     <button onclick={onclose} aria-label="Close">Close</button>
   </header>
   <StatusBadge status={shownStatus(span)} />
@@ -218,6 +252,10 @@
       {/if}
       {#if blockedWhy}<br />What the rule found: {blockedWhy}.{/if}
     </p>
+  {:else if span.policy_action === 'ask' && !span.policy_enforced}
+    <p class="explain would-block">
+      <strong>{rule}</strong> would have asked for your approval. The policy is in dry-run mode, so the call went through without asking.
+    </p>
   {:else if span.status === 'would-block'}
     <p class="explain would-block">
       <strong>{rule}</strong> would have blocked this call. The policy is in dry-run mode, so it went through.
@@ -249,6 +287,60 @@
     </div>
   {/if}
 
+  <div class="drawer-actions">
+    {#if canBuild(span) && !building}<button onclick={() => { building = true; focusOn('rule-title'); }}>Create a rule from this call…</button>{/if}
+    {#if canRemember && !remembered && !remembering}<button onclick={() => { remembering = true; focusOn('remember-title'); }}>Don't ask again…</button>{/if}
+    {#if !inPath && span.trace_id && (llm || span.link_kind !== 'session')}
+      <a href={'#/paths/' + encodeURIComponent(span.trace_id)} onclick={onclose}>Open the request path →</a>
+    {/if}
+  </div>
+  {#if canRemember}
+    {#if remembered}
+      <p class="explain asked">
+        Remembered until {new Date(remembered.expires).toLocaleString()}{remembered.session ? ', in this session only' : ', in every session'}{#if remembered.path}, only under <span class="mono">{remembered.path}</span>{/if}.
+        Calls like this one under <strong>{span.policy_rule}</strong> go through without asking. Revoke it on the Policy screen.
+      </p>
+    {:else if remembering}
+      <h3 class="sub-h" id="remember-title" tabindex="-1">Don't ask again</h3>
+      <p class="muted">Calls to <span class="mono">{span.tool || span.resource || span.model}</span> under <strong>{span.policy_rule}</strong> will go through without asking. At most 24 hours; for longer, add an allow rule to the policy.</p>
+      <Remember session={!!span.session} args={llm ? null : content?.input} busy={rememberBusy} label="Don't ask" onpick={remember} />
+      {#if rememberError}<p class="explain blocked">{rememberError}</p>{/if}
+    {/if}
+  {/if}
+
+  {#if building}
+    <h3 class="sub-h" id="rule-title" tabindex="-1">Create a rule from this call</h3>
+    <!-- The builder reads the call once: a new one per call, and when its arguments arrive. -->
+    {#key spanId + !!ruleArgs}<RuleBuilder {span} args={ruleArgs} />{/key}
+  {/if}
+
+  {#if span.has_content}
+    <h3 class="sub-h">{llm ? 'Prompt (new messages)' : span.resource ? 'Resource' : 'Arguments'}</h3>
+    {#if contentError}
+      <p class="note">Cannot load content: {contentError}</p>
+    {:else if !content}
+      <p class="note loading">Loading…</p>
+    {:else}
+      {#if redactedTotal}
+        <div class="red-summary" role="note">
+          <Icon kind="redacted" />
+          <strong>{redactedTotal} {redactedTotal === 1 ? 'value' : 'values'} redacted before storage</strong>
+          {#each redactions as [kind, n]}<span class="chip">{kind}{n > 1 ? ` × ${n}` : ''}</span>{/each}
+        </div>
+      {/if}
+      {#if content.input}<pre class="content"><Redacted text={pretty(content.input)} /></pre>{:else}<p class="note">Nothing captured.</p>{/if}
+    {/if}
+  {/if}
+
+  {#if diff?.files.length}
+    <h3 class="sub-h">Changes</h3>
+    <Diff files={diff.files} single />
+  {/if}
+
+  {#if !isLLM(span) && span.kind !== 'mcp.list'}
+    <Why {span} {onselect} />
+  {/if}
+
   {#if flow}
     <div class="explain flow" role="note">
       {#if span.attrs?.taint && llmCall}
@@ -278,17 +370,26 @@
     </div>
   {/if}
 
-  {#if !inPath && span.trace_id && (llm || span.link_kind !== 'session')}
-    <p><a href={'#/paths/' + encodeURIComponent(span.trace_id)} onclick={onclose}>Open the request path →</a></p>
+  {#if calls.length}
+    <h3 class="sub-h">Tool calls the model asked for</h3>
+    <ul class="calls">
+      {#each calls as c}
+        <li><span class="mono">{c.name}</span> <span class="muted mono">{c.id}</span></li>
+      {/each}
+    </ul>
   {/if}
 
-  {#if diff?.files.length}
-    <h3 class="sub-h">Changes</h3>
-    <Diff files={diff.files} single />
-  {/if}
-
-  {#if !isLLM(span) && span.kind !== 'mcp.list'}
-    <Why {span} {onselect} />
+  {#if content}
+    <h3 class="sub-h">{llm ? 'Model output' : 'Result'}</h3>
+    {#if llmOut}
+      {#if llmOut.text}<pre class="content prose"><Redacted text={llmOut.text} /></pre>{/if}
+      {#if llmOut.tool_calls?.length}<pre class="content"><Redacted text={JSON.stringify(llmOut.tool_calls, null, 2)} /></pre>{/if}
+      {#if llmOut.error}<pre class="content"><Redacted text={llmOut.error} /></pre>{/if}
+    {:else if content.output}
+      <pre class="content"><Redacted text={pretty(content.output)} /></pre>
+    {:else}
+      <p class="note">{span.status === 'blocked' || shownStatus(span) === 'not-run' ? 'None: the call was not executed.' : 'Nothing captured.'}</p>
+    {/if}
   {/if}
 
   <h3 class="sub-h">Details</h3>
@@ -299,66 +400,7 @@
     {/each}
   </dl>
 
-  {#if canRemember}
-    {#if remembered}
-      <p class="explain asked">
-        Remembered until {new Date(remembered.expires).toLocaleString()}{remembered.session ? ', in this session only' : ', in every session'}{#if remembered.path}, only under <span class="mono">{remembered.path}</span>{/if}.
-        Calls like this one under <strong>{span.policy_rule}</strong> go through without asking. Revoke it on the Policy screen.
-      </p>
-    {:else if remembering}
-      <h3 class="sub-h">Don't ask again</h3>
-      <p class="muted">Calls to <span class="mono">{span.tool || span.resource || span.model}</span> under <strong>{span.policy_rule}</strong> will go through without asking. At most 24 hours; for longer, add an allow rule to the policy.</p>
-      <Remember session={!!span.session} args={llm ? null : content?.input} busy={rememberBusy} label="Don't ask" onpick={remember} />
-      {#if rememberError}<p class="explain blocked">{rememberError}</p>{/if}
-    {:else}
-      <p><button onclick={() => (remembering = true)}>Don't ask again…</button></p>
-    {/if}
-  {/if}
-
-  {#if canBuild(span)}
-    {#if building}
-      <h3 class="sub-h">Create a rule from this call</h3>
-      <RuleBuilder {span} args={ruleArgs} />
-    {:else}
-      <p><button onclick={() => (building = true)}>Create a rule from this call…</button></p>
-    {/if}
-  {/if}
-
-  {#if calls.length}
-    <h3 class="sub-h">Tool calls the model asked for</h3>
-    <ul class="calls">
-      {#each calls as c}
-        <li><span class="mono">{c.name}</span> <span class="muted mono">{c.id}</span></li>
-      {/each}
-    </ul>
-  {/if}
-
   {#if span.has_content}
-    <h3 class="sub-h">{llm ? 'Prompt (new messages)' : span.resource ? 'Resource' : 'Arguments'}</h3>
-    {#if contentError}
-      <p class="note">Cannot load content: {contentError}</p>
-    {:else if !content}
-      <p class="note">Loading…</p>
-    {:else}
-      {#if redactedTotal}
-        <div class="red-summary" role="note">
-          <Icon kind="redacted" />
-          <strong>{redactedTotal} {redactedTotal === 1 ? 'value' : 'values'} redacted before storage</strong>
-          {#each redactions as [kind, n]}<span class="chip">{kind}{n > 1 ? ` × ${n}` : ''}</span>{/each}
-        </div>
-      {/if}
-      {#if content.input}<pre class="content"><Redacted text={pretty(content.input)} /></pre>{:else}<p class="note">Nothing captured.</p>{/if}
-      <h3 class="sub-h">{llm ? 'Model output' : 'Result'}</h3>
-      {#if llmOut}
-        {#if llmOut.text}<pre class="content prose"><Redacted text={llmOut.text} /></pre>{/if}
-        {#if llmOut.tool_calls?.length}<pre class="content"><Redacted text={JSON.stringify(llmOut.tool_calls, null, 2)} /></pre>{/if}
-        {#if llmOut.error}<pre class="content"><Redacted text={llmOut.error} /></pre>{/if}
-      {:else if content.output}
-        <pre class="content"><Redacted text={pretty(content.output)} /></pre>
-      {:else}
-        <p class="note">{span.status === 'blocked' || shownStatus(span) === 'not-run' ? 'None: the call was not executed.' : 'Nothing captured.'}</p>
-      {/if}
-    {/if}
     <p class="note">
       Captured with content capture on. Keys, tokens and passwords, e-mail addresses, card numbers, IBANs and JMBGs are
       redacted before storage{#if categories}, and so are special categories of personal data (religion, health,

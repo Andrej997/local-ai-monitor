@@ -165,7 +165,7 @@ The policy works like this:
     action: ask                      # or deny
 ```
 
-The reason names what was found, e.g. `rule "secrets-in-tool-calls" requires approval (the arguments contain a secret: github-token)`. It catches a key pasted into a `curl` command, sent in a web request or an e-mail, or written to a file; to let your project's own `.env` be written, put an `allow` rule for that path above it.
+The reason names what was found, e.g. `rule "secrets-in-tool-calls" requires approval (the arguments contain a secret (github-token))`. It catches a key pasted into a `curl` command, sent in a web request or an e-mail, or written to a file; to let your project's own `.env` be written, put an `allow` rule for that path above it.
 
 ### Read a secret, then send it out
 
@@ -248,7 +248,7 @@ Some risks show only in the order of calls. A rule with `after:` applies only wh
     action: ask
 ```
 
-- The request appears at the top of every view of the web UI, with the arguments (secrets redacted) and a countdown. **Allow once** sends it on; **Deny** answers the agent with a tool error (MCP) or HTTP 403 (LLM). A desktop notification announces it (macOS, Linux with `notify-send`; `ask.notify: false` turns it off).
+- The request appears at the top of every view of the web UI, with what the rule found, the command or arguments (secrets redacted) and a countdown; a bar points to it when you have scrolled away, and a call that expired or was answered elsewhere says so until you dismiss it. **Allow once** sends it on; **Deny** answers the agent with a tool error (MCP) or HTTP 403 (LLM). A desktop notification announces it (macOS, Linux with `notify-send`; `ask.notify: false` turns it off).
 - **It fails closed.** No answer within 60 s (`ask.timeout`), no `monitor serve` running, or no database means deny, with a message that says why.
 - Other calls keep flowing while one waits. If the client cancels the request, the wait ends and nothing is sent.
 - The arguments shown for a decision are deleted once it is made; with capture off, nothing of them is kept.
@@ -271,7 +271,7 @@ A call that waits for approval can also be answered in Telegram, so an agent doe
 
 1. In Telegram, make a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and copy its token.
 2. Run `monitor telegram setup` and paste the token (or set `MONITOR_TELEGRAM_TOKEN`). It shows a one-time code and a link: open the link on the phone and press **Start**. That pairs your private chat with the bot.
-3. For Claude Code calls, let the monitor ask instead of Claude Code's own prompt: `monitor hook ask web`. It sets `hook.ask: web` in `config.yaml` (keeping the rest of the file), raises a wait under 2 minutes to 10 (`--timeout` picks another) and applies from the next call, without a restart. `monitor hook ask claude` goes back to Claude Code's prompt. Once a bot is paired, the **Approve in** switch in the web UI's header does the same with one click.
+3. For Claude Code calls, let the monitor ask instead of Claude Code's own prompt: `monitor hook ask web`. It sets `hook.ask: web` in `config.yaml` (keeping the rest of the file), raises a wait under 2 minutes to 10 (`--timeout` picks another) and applies from the next call, without a restart. `monitor hook ask claude` goes back to Claude Code's prompt. Once a bot is paired, the switch in the web UI's header does the same with one click (terminal icon: Claude Code; phone icon: phone & web).
 
 Each waiting call then arrives in the chat: who wants to run what, the rule, the arguments (secrets redacted) and until when it waits, with **Allow**, **Allow 1h** (remembered, as above) and **Deny**. The web UI and the terminal can still answer it; the first answer counts, and the message then shows how the call ended. `/pending` sends the waiting calls again.
 
@@ -436,8 +436,8 @@ monitor serve --open    # http://127.0.0.1:8787/
 ```
 
 The UI is embedded in the binary. It has four views and a built-in **Guide** (what the tool is for, how to connect an agent, what each status means):
-- **Live:** requests as they happen (MCP and LLM), streamed over SSE, with search and filters for layer, server and status. Click a row for details. Tiles show the totals for the last 24 h. The **Destination IP** column shows where a call went (see below).
-- **Request paths:** one agent task per entry. A waterfall shows each LLM call, the MCP calls it led to (blocked ones marked), and tools the client ran itself, with timing and tokens. Below it, **Changes** shows what the task did to files: one diff per file, with every change linked to the call that made it. Changes that were blocked or never ran are shown greyed out, as what the agent tried to do.
+- **Live:** requests as they happen (MCP and LLM), streamed over SSE, with search and filters for layer, server and status. Click a row for details. Scrolled down, new rows wait behind a **Show new** button. In dry-run, a call an ask rule matched shows as **Would ask**. Tiles show the totals for the last 24 h. The **Destination IP** column shows where a call went (see below).
+- **Request paths:** one agent task per entry, named after the folder Claude Code worked in when the hook reported it. A waterfall shows each LLM call, the MCP calls it led to (blocked ones marked), and tools the client ran itself, with timing and tokens. Below it, **Changes** shows what the task did to files: one diff per file, with every change linked to the call that made it. Changes that were blocked or never ran are shown greyed out, as what the agent tried to do.
 
 In the details of a tool call, **Why this call** names the LLM call whose response asked for it (with what the model wrote, when prompts are stored, or the prompt it answered) and the tool results the model had just read. When the agent's LLM calls do not go through the monitor (a Claude Code session seen only through the hook), it lists the calls that finished just before in the same session instead. On top it flags a result that looked like a prompt injection (right before the call, or earlier in the session) and secrets read earlier. A file-editing call shows its own diff.
 
@@ -445,7 +445,7 @@ In the details of a tool call, **Why this call** names the LLM call whose respon
 
 Diffs need `capture.tools` (they are built from the stored, redacted arguments and results). Claude Code reports the exact hunks of an edit, with line numbers; for other tools the diff is rebuilt from the arguments, without line numbers. A value cut short at `capture.max_bytes` gives an incomplete diff, and the UI says so.
 - **Tools:** every MCP server and its tools, with what the policy does to each one (allowed / depends on arguments / blocked and hidden / would block) and the rules involved. It also shows call, block and error counts.
-- **Policy:** the active rules in order, with their hit counts (asked / allowed for ask rules), plus a warning when the mode is dry-run or the file is invalid. It refreshes as you edit the file.
+- **Policy:** the active rules in order, with how many calls each one decided (blocked, asked, would ask, allowed), plus a warning when there is no policy file, the mode is dry-run or the file is invalid. The page only reads the policy; it refreshes as you edit the file. If an edit is invalid while `monitor serve` runs, the header shows **Policy error** and the previous rules stay in effect, except that calls through the Claude Code hook, which reads the file on every call, are blocked until it is fixed.
 
 Calls waiting for approval appear above every view. Like the proxy, the API accepts only local requests. The UI is served with a strict Content-Security-Policy.
 

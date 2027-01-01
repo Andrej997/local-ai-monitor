@@ -16,6 +16,7 @@ type Watcher struct {
 	path string
 	logf func(string, ...any)
 	cur  atomic.Pointer[Policy]
+	bad  atomic.Pointer[string] // why the file as it is now cannot be loaded; nil when it can
 
 	exists  bool
 	modTime time.Time
@@ -32,6 +33,15 @@ func NewWatcher(path string, logf func(string, ...any)) *Watcher {
 
 // Current returns the policy in effect. Safe for concurrent use.
 func (w *Watcher) Current() *Policy { return w.cur.Load() }
+
+// LoadError says why the policy file, as it is on disk now, is not in effect
+// ("" when it is). Safe for concurrent use.
+func (w *Watcher) LoadError() string {
+	if e := w.bad.Load(); e != nil {
+		return *e
+	}
+	return ""
+}
 
 // Run polls for changes until ctx is done.
 func (w *Watcher) Run(ctx context.Context, every time.Duration) {
@@ -67,6 +77,8 @@ func (w *Watcher) reload(initial bool) {
 
 	p, err := Load(w.path)
 	if err != nil {
+		msg := err.Error()
+		w.bad.Store(&msg)
 		if prev := w.cur.Load(); prev != nil && prev.Invalid == "" {
 			w.logf("policy reload failed, keeping the previous policy: %v", err)
 			return
@@ -75,6 +87,7 @@ func (w *Watcher) reload(initial bool) {
 		w.cur.Store(invalidPolicy(w.path, err))
 		return
 	}
+	w.bad.Store(nil)
 	if !initial {
 		if p.Source == "" {
 			w.logf("policy file removed, everything is allowed")

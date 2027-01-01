@@ -194,7 +194,7 @@ func (h *Handler) Pre(ctx context.Context, in Input) *Output {
 		h.insert(ctx, sp)
 		return decision("deny", fmt.Sprintf("Blocked by monitor policy: %s. The call was not executed.", d.Reason))
 
-	case d.NeedsApproval() && h.granted(ctx, approval.Request{Kind: "tool", Server: server, Tool: tool, Rule: d.Rule,
+	case d.NeedsApproval() && h.granted(ctx, approval.Request{Kind: "tool", Server: server, Tool: tool, Rule: d.Rule, Detail: d.Detail,
 		Client: Client, SessionID: in.SessionID, SpanID: sp.SpanID, Args: args}, sp):
 		h.insert(ctx, sp)
 		return nil // remembered approval; Claude Code's own permission flow still applies
@@ -203,7 +203,7 @@ func (h *Handler) Pre(ctx context.Context, in Input) *Output {
 		start := h.now()
 		out := approval.Unavailable
 		if h.Approver != nil {
-			out = h.Approver.Ask(ctx, approval.Request{Kind: "tool", Server: server, Tool: tool, Rule: d.Rule,
+			out = h.Approver.Ask(ctx, approval.Request{Kind: "tool", Server: server, Tool: tool, Rule: d.Rule, Detail: d.Detail,
 				Client: Client, SessionID: in.SessionID, SpanID: sp.SpanID, Args: args})
 		}
 		sp.Attrs["approval"] = string(out)
@@ -392,7 +392,9 @@ func (h *Handler) span(in Input, server, tool string, isMCP bool, args map[strin
 		sp.Attrs["dest"] = d
 	}
 	if h.Capture.Enabled() && args != nil {
-		sp.Content = &event.Content{Input: h.Capture.Value(args)}
+		// Decoded again: redaction rewrites the values in place, and the
+		// policy must see args as the agent sent them.
+		sp.Content = &event.Content{Input: h.Capture.JSON(in.ToolInput)}
 	}
 	return sp
 }

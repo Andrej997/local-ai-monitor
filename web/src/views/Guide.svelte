@@ -36,6 +36,7 @@
     ['ok', 'The call went through, and the policy allowed it.'],
     ['blocked', 'A rule stopped the call. It never reached the tool or the model; the agent got an error that names the rule.'],
     ['would-block', 'A rule would have stopped it, but the policy is in dry-run mode, so it went through. Use this to try rules safely.'],
+    ['would-ask', 'An ask rule matched, but the policy is in dry-run mode, so the call went through without asking.'],
     ['error', 'The call ran and failed (the tool or the provider returned an error).'],
     ['not-run', 'Claude Code asked you to confirm, and the call did not run (rejected, interrupted, or nobody answered).'],
   ];
@@ -53,7 +54,7 @@
     ['monitor policy suggest', 'Propose rules from what the agents did: hosts, folders written, MCP and connector tools, models. --write adds them to the policy file.', 'monitor policy suggest --only hosts,writes --write'],
     ['monitor tail -f', 'Watch requests in the terminal.'],
     ['monitor approve', 'List the calls waiting for approval; approve ID or deny ID answers one. --session, --for 1h or --path DIR also remember it.', 'monitor approve 3f2a9c --for 1h'],
-    ['monitor hook ask web', 'Answer ask rules for Claude Code calls in the monitor (here, a desktop notification, Telegram) instead of Claude Code\'s prompt; monitor hook ask claude switches back. Applies to the next call. Same as the Approve in switch in the header.', 'monitor hook ask web --timeout 5m'],
+    ['monitor hook ask web', 'Answer ask rules for Claude Code calls in the monitor (here, a desktop notification, Telegram) instead of Claude Code\'s prompt; monitor hook ask claude switches back. Applies to the next call. Same as the switch in the header.', 'monitor hook ask web --timeout 5m'],
     ['monitor telegram setup', 'Answer waiting calls from your phone: pairs a Telegram bot you made with @BotFather, then each call arrives with Allow, Allow 1h and Deny buttons. Claude Code calls need monitor hook ask web. status, test and off manage it; self-protection on also allows approving calls that change the monitor itself.', 'monitor telegram self-protection on'],
     ['monitor grant list', 'Remembered approvals; grant revoke ID ends one, grant add --from-span ID --for 1h makes one from a recorded call.'],
     ['monitor prune --older-than 7d', 'Delete old requests now.'],
@@ -129,8 +130,9 @@ eval "$(monitor env)"       # LLM calls from agents started in this shell`} />
         <dt>Live</dt>
         <dd>
           Every request as it happens. The tiles count the chosen time range (the last 24 hours at first); click one to filter the table (click it again to show
-          everything). Click a row for details: why it was blocked, timing, tokens and, with content capture on, the redacted
-          arguments and result.
+          everything). Click a row for details: why it was blocked, the redacted arguments (with content capture on), what led
+          to the call, where it sent data, its result and timing. While you read further down, new requests wait behind a
+          <em>Show new</em> button, so the rows do not move.
           The time range above the table goes back through history: the last hour up to 30 days, everything stored, or
           your own dates (a range that ends in the past is not updated live). <em>Load older</em> under the table fetches the next
           200.
@@ -154,7 +156,8 @@ eval "$(monitor env)"       # LLM calls from agents started in this shell`} />
       </dl>
       <p class="muted">
         A call held by an <code>ask</code> rule appears at the top of every screen with <strong>Allow once</strong> and
-        <strong>Deny</strong>, and a countdown. No answer in time means deny.
+        <strong>Deny</strong>, and a countdown. No answer in time means deny. A bar says so when you have scrolled past it. How
+        each call ended (expired, answered on the phone or in the terminal) stays on screen until you dismiss it.
       </p>
       <p class="muted">
         To stop being asked about the same call, choose <strong>Allow for this session</strong> or <strong>Allow for</strong>
@@ -306,7 +309,8 @@ rules:
           <p>
             It applies from the next call, no restart. If calls wait less than 2 minutes, it also sets the wait to 10 minutes, to
             leave time to answer from the phone (<code>--timeout 5m</code> picks another; no answer means deny).
-            Once a bot is paired, the <strong>Approve in</strong> switch at the top of every page does the same with one click.
+            Once a bot is paired, the switch at the top of every page does the same with one click:
+            the terminal is Claude Code, the phone is phone &amp; web.
             {#if info.hook_ask}Now: <strong>{info.hook_ask === 'web' ? 'the monitor asks' : "Claude Code's prompt"}</strong>{#if info.hook_ask === 'web'}, calls wait {Math.round((info.ask_timeout_s || 60) / 60)} min{/if}.{/if}
           </p>
         </li>

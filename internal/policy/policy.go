@@ -149,7 +149,7 @@ type Decision struct {
 	Enforced bool   // false in dry-run mode
 	Reason   string
 	// Detail is what the rule's conditions found, e.g. "the arguments
-	// contain a secret: github-token"; also appended to Reason.
+	// contain a secret (github-token)"; also appended to Reason.
 	Detail string
 	// Unknown (simulation only, Request.ArgsUnknown): Rule tests the
 	// arguments, which were not stored, so the outcome cannot be known.

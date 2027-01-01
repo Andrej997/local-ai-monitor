@@ -176,8 +176,9 @@ func runServe(args []string) int {
 	})
 
 	apiSrv := &api.Server{
-		Store:  st,
-		Policy: watcher.Current,
+		Store:       st,
+		Policy:      watcher.Current,
+		PolicyError: watcher.LoadError,
 		Info: api.Info{
 			Version: Version, PolicyPath: *policyPath, DBPath: config.DBPath(),
 			ServersPath: *servers, ProxyAddr: *addr, ConfigPath: config.SettingsPath(),

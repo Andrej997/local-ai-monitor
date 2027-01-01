@@ -1,7 +1,8 @@
 <!-- Copyright (c) 2026 Andrej Kaločanj Mohači
      SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  // A small button that copies a value, and says so for a moment.
+  // A button that copies a value, and says so for a moment. Tone "dark" and
+  // "light" are the small one on a block; "primary" is a full button.
   let { value, label = 'Copy', tone = 'dark' } = $props();
   let copied = $state(false);
   let failed = $state(false);
@@ -21,6 +22,9 @@
   }
 </script>
 
+{#if tone === 'primary'}
+  <button type="button" class="primary" onclick={copy}>{copied ? 'Copied' : failed ? 'Select and copy' : label}</button>
+{:else}
 <button type="button" class="copy-btn {tone}" class:copied onclick={copy} title={label + ': ' + value} aria-label={label + ': ' + value}>
   {#if copied}
     <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -33,3 +37,4 @@
     <span>{failed ? 'Select and copy' : 'Copy'}</span>
   {/if}
 </button>
+{/if}

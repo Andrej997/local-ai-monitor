@@ -83,6 +83,12 @@
     sim = null;
     simCard?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
+  const sections = [
+    ['p-rules', 'Rules'],
+    ['p-grants', 'Remembered approvals'],
+    ['p-suggest', 'Suggested rules'],
+    ['p-try', 'Try changes'],
+  ];
   const changeText = {
     'newly-denied': 'newly denied',
     'newly-asked': 'newly asked',
@@ -93,7 +99,7 @@
 
 {#snippet conds(list)}
   {#each list as c, j}
-    {#if j > 0}and{/if}
+    {#if j > 0}{' and '}{/if}
     {#if countText[c.op]}
       {countText[c.op](c.value)}
     {:else if c.op.endsWith('after_injection') || c.op.endsWith('tainted_by') || c.op.endsWith('sends_out')}
@@ -119,8 +125,14 @@
       {#if h.would_block}<strong>{fmtCount(h.would_block)}</strong> would block{/if}
     </div>
     {#if h.last}<div>last {ago(h.last)}</div>{/if}
+  {:else if h.would_ask}
+    <div><strong>{fmtCount(h.would_ask)}</strong> would ask</div>
+    {#if h.last}<div>last {ago(h.last)}</div>{/if}
+  {:else if h.allowed}
+    <div><strong>{fmtCount(h.allowed)}</strong> allowed</div>
+    {#if h.last}<div>last {ago(h.last)}</div>{/if}
   {:else}
-    <div>no hits</div>
+    <div>no calls yet</div>
   {/if}
 {/snippet}
 
@@ -134,7 +146,16 @@
       <Icon kind="blocked" />
       <div>
         <strong>The policy file is invalid, so every tool call is blocked until it is fixed.</strong>
-        <div class="mono" style="margin-top:4px">{p.invalid}</div>
+        <div class="mono banner-detail">{p.invalid}</div>
+      </div>
+    </div>
+  {:else if p.load_error}
+    <div class="banner bad">
+      <Icon kind="blocked" />
+      <div>
+        <strong>The last change to the policy file is invalid, so it is not in effect.</strong>
+        The rules below are the previous ones. Calls through the Claude Code hook are blocked until the file is fixed.
+        <div class="mono banner-detail">{p.load_error}</div>
       </div>
     </div>
   {:else if !p.exists}
@@ -146,19 +167,29 @@
     <div class="banner warn">
       <Icon kind="would" />
       <div>
-        <strong>Dry-run mode:</strong> nothing is blocked. Calls the rules would block are marked “Would block”.
+        <strong>Dry-run mode:</strong> nothing is blocked. Calls the rules would stop are marked “Would block” or “Would ask”.
         Set <code>mode: enforce</code> when the results look right.
       </div>
     </div>
   {/if}
 
   <div class="policy-head">
-    <span class="pill">Mode: {p.mode}</span>
-    <span class="pill">Default: {p.default}</span>
-    <span class="path mono">{p.path}</span>
+    <p>
+      This page only reads the policy. To change it, edit <code>{p.path}</code>: changes apply within a second.
+    </p>
+    <nav aria-label="On this page">
+      {#each sections as [id, label]}<button onclick={() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>{label}</button>{/each}
+    </nav>
   </div>
 
-  <section class="card">
+  <section class="card" id="p-rules">
+    <div class="card-head">
+      <div>
+        <h2>Rules</h2>
+        <div class="sub">Checked top to bottom; the first match wins.</div>
+      </div>
+      {#if p.exists}<span class="pill">Mode: {p.mode}</span>{/if}
+    </div>
     <ol class="rules">
       {#if p.protection}
         <li>
@@ -233,20 +264,17 @@
       </li>
     </ol>
   </section>
-  <p class="hint">
-    Rules are checked top to bottom; the first match wins. Edit <code>{p.path}</code>: changes apply within a second.
-  </p>
 
-  <Grants />
+  <div id="p-grants"><Grants /></div>
 
-  <Suggest ontry={tryDraft} onselect={(s) => (selected = s)} />
+  <div id="p-suggest"><Suggest ontry={tryDraft} onselect={(s) => (selected = s)} /></div>
 
-  <section class="card sim" bind:this={simCard}>
-    <div class="card-head"><h3>Try changes on recorded calls</h3></div>
+  <section class="card sim" id="p-try" bind:this={simCard}>
+    <div class="card-head"><h2>Try changes on recorded calls</h2></div>
     <div class="sim-body">
     <p class="muted">
       Edit a copy of the policy and replay the recorded calls through it, to see what it would block or ask about
-      before you put it in effect. Nothing is saved here: copy the text into <code>{p.path}</code> when it looks right.
+      before you put it in effect. Copy the text into the policy file when it looks right.
     </p>
     <textarea bind:value={draft} spellcheck="false" aria-label="Draft policy"></textarea>
     <div class="sim-bar">

@@ -303,7 +303,7 @@ func (s *Session) await(ctx context.Context, m *message, pend *pending) (bool, [
 	s.mu.Unlock()
 	req := approval.Request{
 		Kind: "tool", Server: s.cfg.ServerName, Tool: pend.tool, Resource: pend.resource,
-		Rule: pend.decision.Rule, Client: client, SessionID: s.cfg.SessionID, SpanID: pend.spanID, Args: pend.args,
+		Rule: pend.decision.Rule, Detail: pend.decision.Detail, Client: client, SessionID: s.cfg.SessionID, SpanID: pend.spanID, Args: pend.args,
 	}
 	if pend.resource != "" {
 		req.Kind, req.Args = "resource", map[string]any{"uri": pend.resource}

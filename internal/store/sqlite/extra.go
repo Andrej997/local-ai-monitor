@@ -123,17 +123,18 @@ type Approval struct {
 	SessionID   string
 	SpanID      string
 	ArgsPreview string // redacted; cleared once the request is settled
+	Detail      string // what the rule found, redacted; cleared with ArgsPreview
 	DecidedBy   string // principal who decided; "" for expiry and cancellation
 }
 
 const approvalCols = `id, created_ns, expires_ns, state, decided_ns, kind, server, tool, resource,
-	provider, model, rule, client_name, session_id, span_id, args_preview, decided_by`
+	provider, model, rule, client_name, session_id, span_id, args_preview, decided_by, detail`
 
 // CreateApproval records a pending request.
 func (s *Store) CreateApproval(ctx context.Context, a *Approval) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO approvals (tenant_id, `+approvalCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO approvals (tenant_id, `+approvalCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		event.DefaultTenant, a.ID, a.Created.UnixNano(), a.Expires.UnixNano(), ApprovalPending, 0,
-		a.Kind, a.Server, a.Tool, a.Resource, a.Provider, a.Model, a.Rule, a.ClientName, a.SessionID, a.SpanID, a.ArgsPreview, "")
+		a.Kind, a.Server, a.Tool, a.Resource, a.Provider, a.Model, a.Rule, a.ClientName, a.SessionID, a.SpanID, a.ArgsPreview, "", a.Detail)
 	return err
 }
 
@@ -149,14 +150,14 @@ func (s *Store) ApprovalState(ctx context.Context, id string) (string, error) {
 
 // SettleApproval moves a pending, unexpired request to state. It reports
 // false when the request was already settled or has expired, so a decision
-// can never overwrite another one. The argument preview is cleared.
+// can never overwrite another one. The argument preview and the detail are cleared.
 func (s *Store) SettleApproval(ctx context.Context, id, state string, now time.Time) (bool, error) {
 	return s.SettleApprovalBy(ctx, id, state, "", now)
 }
 
 // SettleApprovalBy is SettleApproval that records who decided.
 func (s *Store) SettleApprovalBy(ctx context.Context, id, state, by string, now time.Time) (bool, error) {
-	q := `UPDATE approvals SET state = ?, decided_ns = ?, decided_by = ?, args_preview = '' WHERE id = ? AND state = 'pending'`
+	q := `UPDATE approvals SET state = ?, decided_ns = ?, decided_by = ?, args_preview = '', detail = '' WHERE id = ? AND state = 'pending'`
 	args := []any{state, now.UnixNano(), by, id}
 	if state == ApprovalApproved || state == ApprovalDenied {
 		q += ` AND expires_ns > ?` // a late click must not approve an expired request
@@ -190,7 +191,7 @@ func (s *Store) approvalsWhere(ctx context.Context, q string, args ...any) ([]Ap
 		var a Approval
 		var created, expires, decided int64
 		if err := rows.Scan(&a.ID, &created, &expires, &a.State, &decided, &a.Kind, &a.Server, &a.Tool,
-			&a.Resource, &a.Provider, &a.Model, &a.Rule, &a.ClientName, &a.SessionID, &a.SpanID, &a.ArgsPreview, &a.DecidedBy); err != nil {
+			&a.Resource, &a.Provider, &a.Model, &a.Rule, &a.ClientName, &a.SessionID, &a.SpanID, &a.ArgsPreview, &a.DecidedBy, &a.Detail); err != nil {
 			return nil, err
 		}
 		a.Created, a.Expires = time.Unix(0, created), time.Unix(0, expires)

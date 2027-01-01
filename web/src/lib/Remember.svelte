@@ -48,7 +48,7 @@
     min-width: 92px;
   }
   .folder {
-    font-size: 12px;
+    font-size: var(--text-xs);
     display: inline-flex;
     gap: 4px;
     align-items: center;

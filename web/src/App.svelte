@@ -19,6 +19,7 @@
   import Paths from './views/Paths.svelte';
   import Guide from './views/Guide.svelte';
   import Icon from './lib/Icon.svelte';
+  import Tooltip from './lib/Tooltip.svelte';
   import Approvals from './lib/Approvals.svelte';
   import { get, post, setToken, setInfo } from './lib/api.js';
   import { effectiveTheme, setTheme } from './lib/theme.js';
@@ -79,13 +80,21 @@
   let askNoteTimer;
   let askIn = $derived(status?.info?.hook_ask === 'web' ? 'web' : 'claude');
   let showAsk = $derived(!!status && (!!status.telegram || status.info?.hook_ask === 'web'));
-  async function setAsk(mode) {
+  let dryRun = $derived(!status?.policy_invalid && status?.policy_mode === 'dry-run');
+  const dryRunNote = 'In dry-run, only monitor self-protection asks.';
+  // name: the option itself; place: how it reads after "Approve".
+  let askOptions = $derived([
+    { mode: 'claude', icon: 'terminal', name: 'Claude Code', place: 'in Claude Code' },
+    status?.telegram
+      ? { mode: 'web', icon: 'phone', name: 'Phone & web', place: 'on phone & web' }
+      : { mode: 'web', icon: 'screen', name: 'Web UI', place: 'in the web UI' },
+  ]);
+  async function setAsk({ mode, place }) {
     if (askBusy || askIn === mode) return;
     askBusy = true;
     try {
       const r = await post('settings/approvals', { ask: mode });
-      const where = mode === 'web' ? (status.telegram ? 'on the phone and here' : 'here') : "in Claude Code's prompt";
-      showNote(`Claude Code calls are now approved ${where}, from the next call.${r.note ? ' ' + r.note : ''}`);
+      showNote([`Claude Code calls are now approved ${place}, from the next call.`, r.note, dryRun && dryRunNote].filter(Boolean).join(' '));
       await loadStatus();
     } catch (e) {
       showNote('Could not switch: ' + e.message);
@@ -98,6 +107,33 @@
     clearTimeout(askNoteTimer);
     askNoteTimer = setTimeout(() => (askNote = ''), 8000);
   }
+
+  let themeLabel = $derived(theme === 'dark' ? 'Switch to day mode' : 'Switch to night mode');
+  let policyState = $derived(
+    !status ? null
+      : status.policy_invalid
+        ? { icon: 'blocked', label: 'Policy invalid', bad: true, tip: 'The policy file is invalid, so every call is blocked until it is fixed. Open Policy to see the error.' }
+        : status.policy_error
+        ? { icon: 'blocked', label: 'Policy error', bad: true, tip: 'The last change to the policy file is invalid. Calls through the Claude Code hook are blocked until it is fixed; the rest still follow the previous policy.' }
+        : !status.policy_exists
+        ? { icon: 'conditional', label: 'No policy', tip: `There is no policy file, so calls are allowed and recorded.${status.info.self_protection ? ' Only monitor self-protection asks.' : ''}` }
+        : dryRun
+          ? { icon: 'would', label: 'Dry-run', tip: `Nothing is blocked: calls your rules would stop are only recorded. ${dryRunNote}` }
+          : { icon: 'ok', label: 'Enforced', tip: 'The policy is enforced: your rules block calls or ask before they run.' },
+  );
+  // What is stored of each call, for the lock.
+  let capture = $derived.by(() => {
+    if (!status) return null;
+    const i = status.info;
+    if (!status.capture_content) {
+      return { icon: 'not-stored', label: 'Content not stored', tip: `Content not stored: only a hash of the arguments. Requests are kept for ${i.retention}.` };
+    }
+    const what = i.capture_tools && i.capture_prompts ? 'Tool content and prompts' : i.capture_tools ? 'Tool content' : 'Prompts';
+    const langs = i.redact_categories ? ` Redaction languages: ${(i.redact_languages || []).join(', ')}.` : '';
+    const off = i.capture_prompts ? '' : ' Prompts are not stored.';
+    return { icon: 'redacted', label: `${what} stored, redacted`, prompts: i.capture_prompts,
+      tip: `${what} stored, redacted.${off}${langs} At most ${Math.round(i.max_content_bytes / 1024)} KB per field, kept for ${i.retention}.` };
+  });
 </script>
 
 <header class="top">
@@ -119,67 +155,73 @@
   </nav>
   <div class="meta">
     {#if showAsk}
-      <div class="ask-switch" role="group" aria-label="Where Claude Code calls under an ask rule are approved">
-        <span class="ask-label">Approve in</span>
-        <button
-          class:on={askIn === 'claude'}
-          aria-pressed={askIn === 'claude'}
-          disabled={askBusy}
-          onclick={() => setAsk('claude')}
-          title="Approve in: Claude Code asks in its own prompt, in the terminal (monitor hook ask claude)"
-        >Claude Code</button>
-        <button
-          class:on={askIn === 'web'}
-          aria-pressed={askIn === 'web'}
-          disabled={askBusy}
-          onclick={() => setAsk('web')}
-          title={`Approve in: the monitor asks here, in a desktop notification${status.telegram ? ` and on the phone (@${status.telegram})` : ''}; calls wait up to ${Math.round((status.info.ask_timeout_s || 60) / 60)} min (monitor hook ask web)`}
-        >{status.telegram ? 'Phone & web' : 'Web'}</button>
+      <div class="ask-switch" role="group" aria-label="Approve in">
+        {#each askOptions as o (o.mode)}
+          <Tooltip text={`Approve ${o.place}.${dryRun ? ' ' + dryRunNote : ''}`}>
+            {#snippet children(tip)}
+              <!-- aria-disabled, not disabled: a disabled button would drop the keyboard focus. -->
+              <button
+                class:on={askIn === o.mode}
+                aria-pressed={askIn === o.mode}
+                aria-label={o.name}
+                aria-describedby={tip}
+                aria-disabled={askBusy}
+                onclick={() => setAsk(o)}
+              ><Icon kind={o.icon} size={16} /><span class="ask-name">{o.name}</span></button>
+            {/snippet}
+          </Tooltip>
+        {/each}
       </div>
     {/if}
-    <button
-      class="theme-switch"
-      onclick={toggleTheme}
-      aria-label={theme === 'dark' ? 'Switch to day mode' : 'Switch to night mode'}
-      title={theme === 'dark' ? 'Day mode' : 'Night mode'}
-    >
-      {#if theme === 'dark'}
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-          <circle cx="8" cy="8" r="3.2" fill="currentColor" />
-          <g stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-            <path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1" />
-          </g>
-        </svg>
-      {:else}
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M13.6 10.1A6 6 0 0 1 5.9 2.4a6 6 0 1 0 7.7 7.7z" fill="currentColor" />
-        </svg>
-      {/if}
-    </button>
     {#if unreachable}
-      <span class="pill"><Icon kind="error" />monitor serve is not reachable</span>
+      <Tooltip text="This page cannot reach monitor serve. Start it, or check monitor service status.">
+        {#snippet children(tip)}
+          <button class="pill bad" aria-describedby={tip} onclick={loadStatus}><Icon kind="error" />Not connected</button>
+        {/snippet}
+      </Tooltip>
     {:else if status}
-      {#if status.policy_invalid}
-        <a class="pill" href="#/policy"><Icon kind="blocked" />Policy invalid: all calls blocked</a>
-      {:else if status.policy_mode === 'dry-run'}
-        <a class="pill" href="#/policy"><Icon kind="would" />Dry-run: nothing is blocked</a>
-      {:else}
-        <a class="pill" href="#/policy"><Icon kind="ok" />Policy enforced</a>
-      {/if}
-      {#if status.capture_content}
-        <a class="pill" href="#/guide" title={`Stored after redaction: ${[status.info.capture_tools && 'tool arguments and results', status.info.capture_prompts && 'prompts and model output'].filter(Boolean).join(', ')}.${status.info.redact_categories ? ` Special categories redacted (${(status.info.redact_languages || []).join(', ')}).` : ''} At most ${Math.round(status.info.max_content_bytes / 1024)} KB per field, kept for ${status.info.retention}.`}><Icon kind="redacted" />{status.info.capture_tools && status.info.capture_prompts ? 'Tools and prompts stored' : status.info.capture_tools ? 'Tool content stored' : 'Prompts stored'}, redacted</a>
-      {:else}
-        <span class="pill subtle" title={`Prompts and tool arguments are not stored, only a hash of the arguments. Set capture.tools (and capture.prompts) in config.yaml to store them, redacted. Requests are kept for ${status.info.retention}.`}>Content not stored</span>
-      {/if}
+      <Tooltip text={policyState.tip}>
+        {#snippet children(tip)}
+          <a class="pill" class:bad={policyState.bad} href="#/policy" aria-describedby={tip}><Icon kind={policyState.icon} />{policyState.label}</a>
+        {/snippet}
+      </Tooltip>
+      <Tooltip text={capture.tip}>
+        {#snippet children(tip)}
+          <a class="pill icons" href="#/guide" aria-label={capture.label} aria-describedby={tip}>
+            <Icon kind={capture.icon} size={16} />{#if capture.prompts}<Icon kind="prompts" size={16} />{/if}
+          </a>
+        {/snippet}
+      </Tooltip>
       {#if status.info.otlp_endpoint}
-        <span class="pill subtle" title={`Spans are exported to ${status.info.otlp_endpoint}. Captured content is never exported.`}>OTLP export</span>
+        <Tooltip text={`Spans are exported to ${status.info.otlp_endpoint}. Captured content is never exported.`}>
+          {#snippet children(tip)}
+            <a class="pill icons" href="#/guide" aria-label="OpenTelemetry export is on" aria-describedby={tip}><Icon kind="out" size={16} /></a>
+          {/snippet}
+        </Tooltip>
       {/if}
     {/if}
+    <Tooltip text={themeLabel}>
+      {#snippet children()}
+        <button class="theme-switch" onclick={toggleTheme} aria-label={themeLabel}>
+          {#if theme === 'dark'}
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="3.2" fill="currentColor" />
+              <g stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                <path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1" />
+              </g>
+            </svg>
+          {:else}
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M13.6 10.1A6 6 0 0 1 5.9 2.4a6 6 0 1 0 7.7 7.7z" fill="currentColor" />
+            </svg>
+          {/if}
+        </button>
+      {/snippet}
+    </Tooltip>
   </div>
 </header>
-{#if askNote}
-  <div class="toast" role="status">{askNote}</div>
-{/if}
+<!-- Always in the page, so screen readers announce a text put into it. -->
+<div class="toast" class:show={askNote} role="status">{askNote}</div>
 
 <main>
   {#if !(route === 'paths' && param)}

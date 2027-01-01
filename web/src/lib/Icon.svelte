@@ -1,11 +1,12 @@
 <!-- Copyright (c) 2026 Andrej Kaločanj Mohači
      SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  // Status icons. Color is never the only signal: every icon sits next to a text label.
-  let { kind } = $props();
+  // Status icons: color is never the only signal, so each sits next to a text
+  // label. The header's controls use icons alone, with a name and a tooltip.
+  let { kind, size = 14 } = $props();
 </script>
 
-<svg class="icon {kind}" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+<svg class="icon {kind}" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
   {#if kind === 'ok'}
     <circle cx="8" cy="8" r="7" fill="currentColor" />
     <path d="M4.6 8.3l2.2 2.2 4.6-4.8" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" />
@@ -40,5 +41,19 @@
   {:else if kind === 'conditional'}
     <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.6" />
     <path d="M8 1.8a6.2 6.2 0 0 1 0 12.4z" fill="currentColor" />
+  {:else if kind === 'terminal'}
+    <rect x="1.3" y="2.5" width="13.4" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.6" />
+    <path d="M4.3 6l2.2 2-2.2 2M8.3 10.3h3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+  {:else if kind === 'phone'}
+    <rect x="3.9" y="1.3" width="8.2" height="13.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.6" />
+    <path d="M7.2 12h1.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+  {:else if kind === 'screen'}
+    <rect x="1.3" y="2.2" width="13.4" height="9" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.6" />
+    <path d="M8 11.4v2.3M5.2 13.9h5.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+  {:else if kind === 'not-stored'}
+    <rect x="3.1" y="7.6" width="9.8" height="6.6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6" />
+    <path d="M5 7.4V4.9a3 3 0 0 1 5.7-1.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" />
+  {:else if kind === 'prompts'}
+    <path d="M3.3 2.5h9.4a1.8 1.8 0 0 1 1.8 1.8v4.9a1.8 1.8 0 0 1-1.8 1.8H8.2l-3.4 2.8V11H3.3a1.8 1.8 0 0 1-1.8-1.8V4.3a1.8 1.8 0 0 1 1.8-1.8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
   {/if}
 </svg>

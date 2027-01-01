@@ -9,6 +9,7 @@
     ok: { icon: 'ok', label: 'OK' },
     blocked: { icon: 'blocked', label: 'Blocked' },
     'would-block': { icon: 'would', label: 'Would block' },
+    'would-ask': { icon: 'would', label: 'Would ask' },
     error: { icon: 'error', label: 'Error' },
     'not-run': { icon: 'ask', label: 'Not run' },
   };

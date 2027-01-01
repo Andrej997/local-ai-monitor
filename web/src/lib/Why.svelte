@@ -65,6 +65,9 @@
 
 {#if error}
   <p class="note">Cannot explain this call: {error}</p>
+{:else if !why}
+  <h3 class="sub-h">Why this call</h3>
+  <p class="note loading">Looking up what led to it…</p>
 {:else if shown}
   <h3 class="sub-h">Why this call</h3>
   {#each why.signals as sig}

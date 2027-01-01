@@ -267,9 +267,7 @@ func (p *Proxy) call(w http.ResponseWriter, r *http.Request, prov *provider, pat
 		req.TokensToday, req.Time = usage, start
 	}
 	d := policy.Decide(pol, p.cfg.Hook, req)
-	if d.Action == policy.ActionDeny || d.Action == policy.ActionAsk {
-		sp.PolicyRule, sp.PolicyAction, sp.PolicyEnforced = d.Rule, string(d.Action), d.Enforced
-	}
+	sp.PolicyRule, sp.PolicyAction, sp.PolicyEnforced = d.Rule, string(d.Action), d.Enforced
 	reject := func(reason string) {
 		msg := fmt.Sprintf("Blocked by MCP monitor policy: %s (provider %s, model %q). The request was not sent.", reason, prov.name, info.Model)
 		sp.Status, sp.Error, sp.Duration = event.StatusBlocked, reason, time.Since(start)
@@ -288,7 +286,7 @@ func (p *Proxy) call(w http.ResponseWriter, r *http.Request, prov *provider, pat
 		if p.cfg.Approver != nil {
 			timeout = p.cfg.Approver.Timeout()
 			outcome = p.cfg.Approver.Ask(r.Context(), approval.Request{
-				Kind: "llm", Provider: prov.name, Model: info.Model, Rule: d.Rule, Client: sp.ClientName,
+				Kind: "llm", Provider: prov.name, Model: info.Model, Rule: d.Rule, Detail: d.Detail, Client: sp.ClientName,
 				SessionID: sp.TraceID, SpanID: sp.SpanID, Args: newTurn(prov.name, path, body),
 			})
 		}

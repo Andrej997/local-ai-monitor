@@ -69,11 +69,14 @@ type Info struct {
 
 // Server serves the API.
 type Server struct {
-	Store   *sqlite.Store // nil when the event store could not be opened
-	Policy  func() *policy.Policy
-	Info    Info
-	Remotes func() []string // remote servers configured in servers.yaml
-	Token   string          // required to decide approvals; handed to the UI by /status
+	Store  *sqlite.Store // nil when the event store could not be opened
+	Policy func() *policy.Policy
+	// PolicyError says why the last change to the policy file is not in
+	// effect, or "" (policy.Watcher.LoadError); may be nil.
+	PolicyError func() string
+	Info        Info
+	Remotes     func() []string // remote servers configured in servers.yaml
+	Token       string          // required to decide approvals; handed to the UI by /status
 	// Telegram returns the paired bot's username, or "" (see internal/telegram).
 	Telegram func() string
 	// AskIn reads where Claude Code calls under an ask rule are answered
@@ -422,6 +425,7 @@ type TraceSummary struct {
 	Models     []string  `json:"models"`
 	Servers    []string  `json:"servers"`
 	Clients    []string  `json:"clients"`
+	Cwd        string    `json:"cwd,omitempty"` // where a Claude Code session started
 }
 
 func (s *Server) traces(w http.ResponseWriter, r *http.Request) {
@@ -446,7 +450,7 @@ func (s *Server) traces(w http.ResponseWriter, r *http.Request) {
 			Spans:      t.Spans, LLMCalls: t.LLMCalls, ToolCalls: t.ToolCalls,
 			Blocked: t.Blocked, WouldBlock: t.WouldBlock, Errors: t.Errors,
 			Tokens: Usage{Input: t.InputTokens, Output: t.OutputTokens},
-			Models: t.Models, Servers: t.Servers, Clients: t.Clients,
+			Models: t.Models, Servers: t.Servers, Clients: t.Clients, Cwd: t.Cwd,
 		})
 	}
 	writeJSON(w, out)
@@ -639,12 +643,14 @@ type Condition struct {
 	Value string `json:"value"`
 }
 
-// Hits counts what a rule denied, or asked about.
+// Hits counts what a rule decided.
 type Hits struct {
 	Blocked    int64      `json:"blocked"`
 	WouldBlock int64      `json:"would_block"`
 	Asked      int64      `json:"asked"`
 	Approved   int64      `json:"approved"`
+	Allowed    int64      `json:"allowed"`
+	WouldAsk   int64      `json:"would_ask"` // ask rules in dry-run
 	Last       *time.Time `json:"last,omitempty"`
 }
 
@@ -664,7 +670,7 @@ func (s *Server) policy(w http.ResponseWriter, r *http.Request) {
 			return Hits{}
 		}
 		last := h.Last
-		return Hits{Blocked: h.Blocked, WouldBlock: h.WouldBlock, Asked: h.Asked, Approved: h.Approved, Last: &last}
+		return Hits{Blocked: h.Blocked, WouldBlock: h.WouldBlock, Asked: h.Asked, Approved: h.Approved, Allowed: h.Allowed, WouldAsk: h.WouldAsk, Last: &last}
 	}
 	matchOf := func(mt policy.Match) map[string]string {
 		m := map[string]string{}
@@ -704,9 +710,19 @@ func (s *Server) policy(w http.ResponseWriter, r *http.Request) {
 		"mode":            p.Mode,
 		"default":         p.Default,
 		"invalid":         p.Invalid,
+		"load_error":      s.policyError(p),
 		"rules":           rules,
 		"default_hits":    toHits(""),
 	})
+}
+
+// policyError is why an edit of the policy file is not in effect while the
+// previous policy still is. An invalid policy reports itself (p.Invalid).
+func (s *Server) policyError(p *policy.Policy) string {
+	if s.PolicyError == nil || p.Invalid != "" {
+		return ""
+	}
+	return s.PolicyError()
 }
 
 // maxPolicyText bounds the policy text the API reads and accepts.
@@ -889,6 +905,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"store_ok":        s.Store != nil,
 		"policy_mode":     p.Mode,
 		"policy_invalid":  p.Invalid != "",
+		"policy_exists":   p.Source != "",
+		"policy_error":    s.policyError(p),
 		"capture_content": s.Info.CaptureContent,
 		"remote_servers":  remotes,
 		"now":             time.Now(),
@@ -936,6 +954,7 @@ type Approval struct {
 	Args       string     `json:"args,omitempty"` // redacted preview, pending only
 	RemainingS float64    `json:"remaining_s"`
 	DecidedBy  string     `json:"decided_by,omitempty"`
+	Detail     string     `json:"detail,omitempty"` // what the rule found (redacted), while pending
 }
 
 func (s *Server) approvals(w http.ResponseWriter, r *http.Request) {
@@ -951,7 +970,7 @@ func (s *Server) approvals(w http.ResponseWriter, r *http.Request) {
 			ID: a.ID, State: a.State, Created: a.Created, Expires: a.Expires, Kind: a.Kind,
 			Server: a.Server, Tool: a.Tool, Resource: a.Resource, Provider: a.Provider, Model: a.Model,
 			Rule: a.Rule, Client: a.ClientName, Session: a.SessionID, SpanID: a.SpanID, Args: a.ArgsPreview,
-			DecidedBy: a.DecidedBy,
+			DecidedBy: a.DecidedBy, Detail: a.Detail,
 		}
 		if !a.Decided.IsZero() {
 			d := a.Decided

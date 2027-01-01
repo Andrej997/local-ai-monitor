@@ -127,9 +127,12 @@ export function targetOf(s) {
 }
 
 // shownStatus: a call handed to Claude Code's own prompt that never
-// reported a result did not run.
+// reported a result did not run. In dry-run an ask rule is only recorded, so
+// the call went through without asking.
 export function shownStatus(s) {
-  return s.attrs?.approval === 'asked_in_claude' ? 'not-run' : s.status;
+  if (s.attrs?.approval === 'asked_in_claude') return 'not-run';
+  if (s.status === 'ok' && s.policy_action === 'ask' && !s.policy_enforced) return 'would-ask';
+  return s.status;
 }
 
 // redactionsOf counts the "[REDACTED:kind]" marks per kind in captured texts.

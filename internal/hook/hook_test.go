@@ -219,3 +219,46 @@ func TestRememberedApproval(t *testing.T) {
 		t.Fatalf("deny: %+v", out)
 	}
 }
+
+// Redaction must not touch the arguments the policy sees: with content
+// capture on, a rule still finds the secret, and only its mark is stored.
+func TestSecretRuleWithCapture(t *testing.T) {
+	const yaml = `
+version: 1
+mode: enforce
+default: allow
+rules:
+  - name: secrets
+    match: { tool: "*" }
+    when: { contains_secret: true }
+    action: ask
+  - name: no-work-mail
+    match: { tool: "*" }
+    when: { arg: to, contains: "@corp.example" }
+    action: deny
+`
+	token := "gh" + "p_" + "Zk3vQ9sLx2Rt7Wm4Yb8Nc1Hd6Jf5Pg0Aa2Be" // made up
+	for _, capture := range []bool{true, false} {
+		h, st := setup(t, yaml)
+		h.Capture = content.New(capture, 65536)
+		ctx := context.Background()
+		out := h.Pre(ctx, in("Bash", `{"command":"echo `+token+`"}`, "toolu_s"))
+		if out == nil || out.HookSpecificOutput.PermissionDecision != "ask" {
+			t.Errorf("capture %v: a secret in the arguments was not asked about: %+v", capture, out)
+		}
+		out = h.Pre(ctx, in("mcp__mail__send", `{"to":"ana@corp.example"}`, "toolu_m"))
+		if out == nil || out.HookSpecificOutput.PermissionDecision != "deny" {
+			t.Errorf("capture %v: a condition on a redacted value did not hold: %+v", capture, out)
+		}
+		if !capture {
+			continue
+		}
+		c, err := st.Content(ctx, SpanID("toolu_s"))
+		if err != nil || c == nil {
+			t.Fatalf("content: %v %v", c, err)
+		}
+		if contains(c.Input, token) || !contains(c.Input, "[REDACTED:github-token]") {
+			t.Errorf("stored input is not redacted: %s", c.Input)
+		}
+	}
+}

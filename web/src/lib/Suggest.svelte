@@ -2,6 +2,7 @@
      SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import Icon from './Icon.svelte';
+  import CopyButton from './CopyButton.svelte';
   import { get, fmtCount, fmtTime, targetOf } from './api.js';
 
   // Learning mode (GET /api/v1/policy/suggest): rules proposed from what
@@ -20,7 +21,6 @@
   let res = $state(null);
   let error = $state('');
   let running = $state(false);
-  let copied = $state(false);
   let open = $state({});
 
   let only = $derived(groups.filter((g) => picked[g.id]).map((g) => g.id));
@@ -45,20 +45,11 @@
     }
   }
 
-  async function copy(text) {
-    try {
-      await navigator.clipboard.writeText(text);
-      copied = true;
-      setTimeout(() => (copied = false), 1500);
-    } catch {
-      copied = false;
-    }
-  }
   const calls = (n) => (n === 1 ? '1 call' : `${fmtCount(n)} calls`);
 </script>
 
 <section class="card suggest">
-  <div class="card-head"><h3>Suggest rules from what the agents did</h3></div>
+  <div class="card-head"><h2>Suggest rules from what the agents did</h2></div>
   <div class="sim-body">
     <p class="muted">
       Learns from the recorded calls which hosts got data, which folders got files, which tools of each MCP server
@@ -119,7 +110,7 @@
       {#if r.suggestions.length}
         <pre class="sg-yaml">{res.yaml}</pre>
         <div class="sim-bar">
-          <button class="primary" onclick={() => copy(res.yaml)}>{copied ? 'Copied' : 'Copy rules'}</button>
+          <CopyButton value={res.yaml} label="Copy rules" tone="primary" />
           {#if res.policy_after}
             <button onclick={() => ontry(res.policy_after)}>Try them below with your policy</button>
           {/if}

@@ -4,6 +4,7 @@
   import { get, stream, fmtCount, fmtTime, fmtMs, fmtTokens, targetOf, isLLM, shownStatus, destIPOf } from '../lib/api.js';
   import StatusBadge from '../lib/StatusBadge.svelte';
   import Icon from '../lib/Icon.svelte';
+  import Code from '../lib/Code.svelte';
   import SpanDetail from '../lib/SpanDetail.svelte';
 
   const MAX_ROWS = 5000;
@@ -124,8 +125,25 @@
     };
   });
 
+  // Once the top of the table is scrolled away, new rows wait behind a
+  // button, so what is being read does not move.
+  let table = $state(null);
+  let away = $state(false);
+  function onScroll() {
+    const was = away;
+    away = !!table && table.getBoundingClientRect().top < 0;
+    if (was && !away && !paused) flush();
+  }
+  function showNew() {
+    flush();
+    away = false;
+    const top = table ? table.getBoundingClientRect().top + scrollY - 90 : 0;
+    scrollTo({ top, behavior: 'auto' });
+    table?.querySelector('tbody tr')?.focus({ preventScroll: true });
+  }
+
   function onSpan(s) {
-    if (paused) {
+    if (paused || away) {
       if (!queued.some((r) => r.id === s.id)) queued = [s, ...queued].slice(0, MAX_ROWS);
       return;
     }
@@ -181,12 +199,14 @@
     }
   }
 
+  function flush() {
+    if (!queued.length) return;
+    const seen = new Set(rows.map((r) => r.id));
+    rows = queued.filter((r) => !seen.has(r.id)).reduce(placed, rows).slice(0, MAX_ROWS);
+    queued = [];
+  }
   function togglePause() {
-    if (paused) {
-      const seen = new Set(rows.map((r) => r.id));
-      rows = queued.filter((r) => !seen.has(r.id)).reduce(placed, rows).slice(0, MAX_ROWS);
-      queued = [];
-    }
+    if (paused) flush();
     paused = !paused;
   }
 
@@ -207,10 +227,12 @@
   });
 
   function ruleOf(r) {
-    if (r.policy_action !== 'deny' && !(r.policy_action === 'ask' && r.policy_enforced)) return '';
+    if (r.policy_action !== 'deny' && r.policy_action !== 'ask') return '';
     return r.policy_rule || 'default';
   }
 </script>
+
+<svelte:window onscroll={onScroll} />
 
 <section class="tiles" aria-label={`Counts, ${rangeDef.tile}`}>
   {#each tiles as t}
@@ -281,26 +303,28 @@
       <strong>No requests in this range</strong>
       {#if past}Pick another range, or click “Until now” to follow new requests.{:else}New requests appear here as they happen.{/if}
     {:else}
-      <strong>No traffic yet</strong>
-      Run <code>monitor install</code> and restart your MCP client: its tool calls appear here live.<br />
-      For LLM calls, start your agent in a shell after <code>eval "$(monitor env)"</code>.<br />
-      New here? Read the <a href="#/guide">Guide</a>.
+      <strong>No calls yet</strong>
+      Connect an agent in any of these ways, then restart it. Its calls appear here as they happen.
+      <ul class="connect">
+        <li><h3>Claude Code</h3><Code text="monitor hook install" /></li>
+        <li><h3>MCP servers of Claude Desktop, Cursor and others</h3><Code text="monitor install --dry-run   # shows the changes; run it without --dry-run to apply" /></li>
+        <li><h3>Model calls of an agent started in this shell</h3><Code text={'eval "$(monitor env)"'} /></li>
+      </ul>
+      The <a href="#/guide">Guide</a> explains each one.
     {/if}
   </div>
 {:else if rows.length > 0}
-  <div class="table-wrap">
-    <table class="grid">
+  <div class="table-wrap" bind:this={table}>
+    <table class="grid live">
       <thead>
         <tr>
           <th>Time</th>
           <th>Status</th>
-          <th>Server / provider</th>
-          <th>Method</th>
+          <th class="wide">Server / provider</th>
           <th>Tool / model</th>
-          <th>Destination IP</th>
-          <th>Rule</th>
-          <th class="num">Duration</th>
-          <th>Client</th>
+          <th class="wide">Destination IP</th>
+          <th class="wide">Rule</th>
+          <th class="num wide">Duration</th>
         </tr>
       </thead>
       <tbody>
@@ -308,7 +332,7 @@
           {@const dip = destIPOf(r)}
           <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
           <tr
-            class="clickable {r.status}"
+            class="clickable {shownStatus(r)}"
             class:sel={selected?.id === r.id}
             tabindex="0"
             onclick={() => (selected = r)}
@@ -316,10 +340,10 @@
           >
             <td class="time" title={new Date(r.time).toLocaleString()}>{fmtTime(r.time)}</td>
             <td><StatusBadge status={shownStatus(r)} /></td>
-            <td>{#if isLLM(r)}<span class="kind-dot llm" aria-hidden="true"></span>{r.provider}{:else}{r.server}{/if}</td>
-            <td class="mono">{r.method}</td>
-            <td class="mono target" title={targetOf(r)}>
-              {targetOf(r)}
+            <td class="wide">{#if isLLM(r)}<span class="kind-dot llm" aria-hidden="true"></span>{r.provider}{:else}{r.server}{/if}</td>
+            <td class="mono target" title={targetOf(r) || r.method}>
+              <span class="narrow muted">{isLLM(r) ? r.provider : r.server}</span>
+              {targetOf(r) || r.method}
               {#if r.usage && r.usage.input + r.usage.cache_read + r.usage.cache_write + r.usage.output > 0}
                 <span class="muted tokens">{fmtTokens(r.usage.input + r.usage.cache_read + r.usage.cache_write)} → {fmtTokens(r.usage.output)}</span>
               {/if}
@@ -335,13 +359,13 @@
               {#if r.redactions}
                 <span class="red-count" title={`${r.redactions} ${r.redactions === 1 ? 'value was' : 'values were'} redacted before storage. Open the request to see where.`}><Icon kind="redacted" />{r.redactions} redacted</span>
               {/if}
+              {#if ruleOf(r)}<span class="narrow muted">rule {ruleOf(r)}</span>{/if}
             </td>
-            <td class="mono dest-ip" title={dip?.title ?? ''}>
+            <td class="mono dest-ip wide" title={dip?.title ?? ''}>
               {#if dip?.ip}{dip.ip}{#if dip.more}<span class="muted"> +{dip.more}</span>{/if}{:else if dip?.kind === 'dns'}<span class="muted">unresolved</span>{:else if dip}<span class="muted">–</span>{/if}
             </td>
-            <td class="mono">{ruleOf(r)}</td>
-            <td class="num">{r.status === 'blocked' ? '–' : fmtMs(r.duration_ms)}</td>
-            <td class="muted">{r.client || ''}</td>
+            <td class="mono wide">{ruleOf(r)}</td>
+            <td class="num wide">{r.status === 'blocked' ? '–' : fmtMs(r.duration_ms)}</td>
           </tr>
         {/each}
       </tbody>
@@ -351,6 +375,10 @@
     <span class="muted">{fmtCount(rows.length)} {rows.length === 1 ? 'request' : 'requests'} shown, newest first</span>
     {#if more}<button onclick={loadOlder} disabled={loadingOlder}>{loadingOlder ? 'Loading…' : 'Load older'}</button>{/if}
   </div>
+{/if}
+
+{#if away && !paused && queued.length}
+  <button class="new-rows" onclick={showNew}>Show {fmtCount(queued.length)} new</button>
 {/if}
 
 {#if selected}

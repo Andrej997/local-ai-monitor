@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Andrej997/local-ai-monitor/internal/content"
+	"github.com/Andrej997/local-ai-monitor/internal/redact"
 	"github.com/Andrej997/local-ai-monitor/internal/store/sqlite"
 )
 
@@ -44,6 +45,7 @@ type Request struct {
 	Provider  string
 	Model     string
 	Rule      string
+	Detail    string // what the rule found (policy.Decision.Detail), shown next to its name
 	Client    string
 	SessionID string
 	SpanID    string
@@ -130,7 +132,7 @@ func (s *Store) Ask(ctx context.Context, r Request) Outcome {
 		ID: newID(), Created: now, Expires: now.Add(s.Wait),
 		Kind: r.Kind, Server: r.Server, Tool: r.Tool, Resource: r.Resource,
 		Provider: r.Provider, Model: r.Model, Rule: r.Rule, ClientName: r.Client,
-		SessionID: r.SessionID, SpanID: r.SpanID,
+		SessionID: r.SessionID, SpanID: r.SpanID, Detail: redact.String(r.Detail),
 		ArgsPreview: (&content.Capturer{MaxBytes: previewBytes}).Value(r.Args),
 	}
 	if err := s.St.CreateApproval(ctx, a); err != nil {

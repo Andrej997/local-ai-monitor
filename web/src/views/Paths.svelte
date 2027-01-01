@@ -98,7 +98,12 @@
   const openSpan = (id) => (selected = detail?.spans.find((s) => s.span_id === id) ?? selected);
 
   function titleOf(t) {
-    if (t.kind === 'agent') return [t.clients[0], t.models[0]].filter(Boolean).join(' · ') || 'Agent task';
+    const folder = t.cwd ? t.cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() : '';
+    if (t.kind === 'agent') return [folder || t.clients[0], t.models[0]].filter(Boolean).join(' · ') || 'Agent task';
+    // Claude Code's hook reports its own tools and its MCP servers alike.
+    if (t.cwd || t.servers.includes('claude-code') || t.clients.includes('claude-code')) {
+      return ['Claude Code session', folder || t.servers.filter((n) => n !== 'claude-code').join(', ')].filter(Boolean).join(' · ');
+    }
     return 'MCP session · ' + (t.servers.join(', ') || 'unknown server');
   }
 
@@ -187,7 +192,10 @@
 
   function rowNote(s) {
     const a = s.attrs?.approval;
-    if (a) return `asked · ${approvalText[a] ?? a}`;
+    if (a) return `${approvalText[a] ?? a}, rule ${s.policy_rule || 'default'}`;
+    if (s.status === 'blocked') return 'rule ' + (s.policy_rule || 'default');
+    if (s.status === 'would-block') return 'would block, rule ' + (s.policy_rule || 'default');
+    if (s.policy_action === 'ask' && !s.policy_enforced) return 'would ask, rule ' + (s.policy_rule || 'default');
     if (isLLM(s)) {
       const u = s.usage;
       const parts = [];
@@ -197,8 +205,6 @@
       if (s.attrs?.stop_reason) parts.push(s.attrs.stop_reason.replaceAll('_', ' '));
       return parts.join(' · ');
     }
-    if (s.status === 'blocked') return 'rule ' + (s.policy_rule || 'default');
-    if (s.status === 'would-block') return 'would match ' + (s.policy_rule || 'default');
     return '';
   }
 
@@ -211,9 +217,11 @@
       if (r.span.status !== 'blocked') lines.push(`took ${fmtMs(r.span.duration_ms)}`);
       const note = rowNote(r.span);
       if (note) lines.push(note);
+      if (r.span.attrs?.injection) lines.push('the result may contain a prompt injection');
+      if (r.span.attrs?.taint) lines.push(isLLM(r.span) ? 'sent secrets to the model' : 'brought secrets into the session');
     } else {
       lines.push(r.ghost.name);
-      lines.push('Run by the client itself, not through an MCP server the monitor proxies.');
+      lines.push('The model asked for it, but the client ran it itself and the monitor did not see the call.');
       if (r.ghost.to) lines.push(`result sent after ${fmtMs(r.ghost.to - r.ghost.from)}`);
     }
     hover = { x: e.clientX, y: e.clientY, lines };
@@ -237,7 +245,7 @@
       {#each list as tr (tr.trace_id)}
         <a href={'#/paths/' + encodeURIComponent(tr.trace_id)} class:active={tr.trace_id === current} aria-current={tr.trace_id === current ? 'true' : undefined}>
           <div class="tl-top">
-            <span class="tl-title">{titleOf(tr)}</span>
+            <span class="tl-title" title={tr.cwd || titleOf(tr)}>{titleOf(tr)}</span>
             <span class="muted tl-time" title={new Date(tr.start).toLocaleString()}>{ago(tr.start)}</span>
           </div>
           <div class="tl-meta muted">
@@ -267,7 +275,7 @@
           <div class="card-head">
             <div>
               <h2>{titleOf(summary)}</h2>
-              <div class="sub">Started {fmtTime(summary.start)} · <span class="mono">{summary.trace_id}</span></div>
+              <div class="sub">Started {fmtTime(summary.start)}{#if summary.cwd}{' in '}<span class="mono">{summary.cwd}</span>{/if} · <span class="mono">{summary.trace_id}</span></div>
             </div>
             <div class="legend" aria-label="Legend">
               <span><i class="sw llm"></i>LLM call</span>
@@ -307,8 +315,10 @@
                   <div role="cell" class="wf-name" style:padding-left={8 + r.depth * 20 + 'px'}>
                     <span class="kind {l.tag === 'LLM' ? 'llm' : 'mcp'}">{l.tag}</span>
                     <span class="mono nm" title={l.name}>{l.name}</span>
+                    {#if r.span.attrs?.injection}<span class="wf-flag" title={`The result may contain a prompt injection (${r.span.attrs.injection})`}><Icon kind="injection" /><span class="sr-only">possible prompt injection</span></span>{/if}
+                    {#if r.span.attrs?.taint}<span class="wf-flag" title={r.span.attrs.taint_source}><Icon kind="key" /><span class="sr-only">{isLLM(r.span) ? 'secret sent' : 'secret read'}</span></span>{/if}
                     <span class="muted sub">{l.sub}</span>
-                    {#if rowNote(r.span)}<span class="muted rnote" title={rowNote(r.span)}>{rowNote(r.span)}</span>{/if}
+                    {#if rowNote(r.span)}<span class="muted rnote" class:decided={r.span.policy_action === 'deny' || r.span.policy_action === 'ask'} title={rowNote(r.span)}>{rowNote(r.span)}</span>{/if}
                   </div>
                   <!-- svelte-ignore a11y_mouse_events_have_key_events, a11y_interactive_supports_focus -->
                   <div role="cell" class="wf-track" onmousemove={(e) => showTip(e, r)} onmouseleave={() => (hover = null)}>
@@ -341,7 +351,7 @@
                     {/if}
                   </div>
                   <div role="cell" class="num muted">{r.ghost.to ? fmtMs(r.ghost.to - r.ghost.from) : ''}</div>
-                  <div role="cell" class="muted">not via MCP</div>
+                  <div role="cell" class="muted">Not recorded</div>
                 </div>
               {/if}
             {/each}

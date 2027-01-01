@@ -7,6 +7,7 @@
   // text to paste there.
   import { post, isLLM, fmtTime, targetOf, infoOf } from './api.js';
   import Icon from './Icon.svelte';
+  import CopyButton from './CopyButton.svelte';
 
   // args: the call's captured (redacted) arguments as an object, or null.
   let { span, args = null } = $props();
@@ -15,7 +16,10 @@
   const resource = !llm && !!span.resource;
   const policyPath = infoOf().policy_path || 'policy.yaml';
 
-  let action = $state(span.policy_action === 'deny' || span.policy_action === 'ask' ? 'allow' : 'deny');
+  // A stopped call starts as the next milder step, for this call only: a rule
+  // for the whole tool would switch off for every call what just stopped it.
+  const stopped = span.policy_action === 'deny' || span.policy_action === 'ask';
+  let action = $state(span.policy_action === 'deny' ? 'ask' : stopped ? 'allow' : 'deny');
   const scopes = llm
     ? [
         { id: 'model', label: `the model ${span.model}` },
@@ -37,8 +41,10 @@
   const argNames = args && typeof args === 'object' && !Array.isArray(args)
     ? Object.keys(args).filter((k) => ['string', 'number', 'boolean'].includes(typeof args[k]))
     : [];
-  let useCond = $state(false);
-  let arg = $state(argNames[0] ?? '');
+  let useCond = $state(stopped && argNames.length > 0);
+  const telling = ['command', 'url', 'file_path', 'notebook_path', 'path'].find((k) => argNames.includes(k));
+  let arg = $state(telling ?? argNames[0] ?? '');
+  let wide = $derived(stopped && action === 'allow' && (!useCond || scope !== scopes[0].id));
   const looksLikePath = (v) => typeof v === 'string' && /^(~|\/|[A-Za-z]:\\|file:\/\/)/.test(v);
   let op = $state('');
   let value = $state('');
@@ -121,16 +127,6 @@
   let hits = $derived(preview?.report.rules.find((r) => r.name === preview.rule) ?? null);
   let changed = $derived(preview ? preview.examples.filter((e) => e.was.action !== e.now.action).length : 0);
 
-  let copied = $state(false);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(yaml);
-      copied = true;
-      setTimeout(() => (copied = false), 2000);
-    } catch {
-      copied = false;
-    }
-  }
   const verb = { deny: 'blocked', ask: 'asked about', allow: 'allowed' };
 </script>
 
@@ -184,9 +180,14 @@
     <input class="mono" bind:value={name} oninput={() => (nameTouched = true)} aria-label="Rule name" />
   </div>
 
+  {#if wide}
+    <div class="banner warn"><Icon kind="would" /><div>
+      This allows {useCond ? 'matching calls of more tools' : `every call to ${scopes.find((s) => s.id === scope).label}`}, also when <span class="mono">{span.policy_rule || 'the default'}</span> would stop it.
+    </div></div>
+  {/if}
   <pre class="content rb-yaml">{yaml}</pre>
   <div class="rb-actions">
-    <button class="primary" onclick={copy}>{copied ? 'Copied' : 'Copy rule'}</button>
+    <CopyButton value={yaml} label="Copy rule" tone="primary" />
     <span class="muted">Paste it under <code>rules:</code> in <code>{policyPath}</code>, above the rules it should win over: the first match wins.</span>
   </div>
 

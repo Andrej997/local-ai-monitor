@@ -135,6 +135,7 @@ var addedColumns = []struct{ table, name, def string }{
 	{"spans", "cache_read_tokens", "INTEGER NOT NULL DEFAULT 0"},
 	{"spans", "cache_write_tokens", "INTEGER NOT NULL DEFAULT 0"},
 	{"approvals", "decided_by", "TEXT NOT NULL DEFAULT ''"}, // M6
+	{"approvals", "detail", "TEXT NOT NULL DEFAULT ''"},
 	{"span_content", "redactions", "INTEGER NOT NULL DEFAULT 0"},
 	{"spans", "rev", "INTEGER NOT NULL DEFAULT 0"},
 }
